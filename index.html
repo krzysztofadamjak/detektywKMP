@@ -2119,7 +2119,7 @@
       const st = getState();
       const totalDocs = Object.keys(c.documents || {}).length;
       const totalBt = (c.contradictions?.pairs || []).length;
-      const reqDocs = Math.max(1, Math.ceil(totalDocs * 0.99));
+      const reqDocs = Math.max(1, Math.ceil(totalDocs * 0.8));
       return st.unlockedDocs.length >= reqDocs && st.breakthroughIds.length >= totalBt;
     }
 
@@ -2965,7 +2965,7 @@
 
       const totalDocs = Object.keys(c.documents || {}).length;
       const totalBt = (c.contradictions?.pairs || []).length;
-      const reqDocs = Math.max(1, Math.ceil(totalDocs * 0.99));
+      const reqDocs = Math.max(1, Math.ceil(totalDocs * 0.8));
 
       if (!isIndictmentUnlocked()) {
         if (lockedEl) lockedEl.classList.remove('hidden');
@@ -3204,35 +3204,92 @@
       saveState();
       renderHintContent();
       openModal('modal-hint');
+      fetchAiHint();
     }
 
-    function renderHintContent() {
-      const c = getCase();
-      const hintsMatrix = c.hints || CASE_01_DATA.hints;
-      const stage = Math.min(getCurrentHintStage(), hintsMatrix.length - 1);
-      const stageHints = hintsMatrix[stage] || ['Przejrzyj dokładnie akta i bazę policyjną.'];
+    async function fetchAiHint() {
       const contentEl = document.getElementById('hint-content');
       const labelEl = document.getElementById('hint-level-label');
       const btnMore = document.getElementById('btn-more-hint');
       if (!contentEl) return;
 
-      const shown = stageHints.slice(0, currentHintLevel);
-      contentEl.innerHTML = shown
-        .map((h, i) => `
-          <div class="p-3.5 rounded-xl bg-[#0b0f17] border border-slate-800">
-            <div class="text-[10px] font-mono-tech text-amber-400 uppercase mb-1">POZIOM ${i + 1}</div>
-            <div class="text-xs sm:text-sm text-slate-200 leading-relaxed">${escapeHtml(h)}</div>
-          </div>
-        `)
-        .join('');
+      const c = getCase();
+      const st = getState();
+      const missingDocs = Object.values(c.documents || {})
+        .filter((d) => !st.unlockedDocs.includes(d.id))
+        .map((d) => `${d.code}: ${d.title}`);
+      const missingBt = (c.contradictions?.pairs || [])
+        .filter((p) => !st.breakthroughIds.includes(p.id))
+        .map((p) => p.title);
 
-      if (labelEl) labelEl.textContent = `Poziom ${Math.min(currentHintLevel, stageHints.length)} z ${stageHints.length}`;
-      if (btnMore) btnMore.classList.toggle('hidden', currentHintLevel >= stageHints.length);
+      const loadingBox = document.createElement('div');
+      loadingBox.id = 'ai-hint-box';
+      loadingBox.className = 'p-3.5 rounded-xl bg-indigo-950/30 border border-indigo-500/40 animate-pulse';
+      loadingBox.innerHTML = `
+        <div class="text-[10px] font-mono-tech text-indigo-300 uppercase mb-1">MENTOR AI // ANALIZA AKT...</div>
+        <div class="text-xs sm:text-sm text-slate-300">Analizuję Twoje dotychczasowe postępy i szukam następnego tropu...</div>
+      `;
+      const prevAi = document.getElementById('ai-hint-box');
+      if (prevAi) prevAi.remove();
+      contentEl.prepend(loadingBox);
+      if (labelEl) labelEl.textContent = 'Podpowiedź AI (delikatna wskazówka)';
+      if (btnMore) btnMore.classList.remove('hidden');
+
+      try {
+        const prompt = `Jesteś doświadczonym mentorem śledczym w polskiej grze detektywistycznej "${c.title}".
+Gracz odblokował dotąd ${st.unlockedDocs.length} z ${Object.keys(c.documents || {}).length} akt.
+Brakujące dokumenty (NIE zdradzaj ich treści ani sprawcy, możesz jedynie delikatnie zasugerować kierunek poszukiwań): ${missingDocs.slice(0, 3).join('; ') || 'brak'}.
+Brakujące przełomy w Detektorze Sprzeczności: ${missingBt.slice(0, 2).join('; ') || 'brak'}.
+Daj JEDNĄ krótką, klimatyczną, bardzo delikatną podpowiedź (1–2 zdania po polsku), która nakieruje gracza na następny krok bez spoilerowania rozwiązania, sprawcy ani dokładnych haseł do wpisania.`;
+
+        const data = await callGeminiProxyOrDirect('gemini-3.5-flash-lite', {
+          contents: [{ role: 'user', parts: [{ text: prompt }] }]
+        });
+        const aiText = data?.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
+        if (aiText) {
+          loadingBox.classList.remove('animate-pulse');
+          loadingBox.innerHTML = `
+            <div class="text-[10px] font-mono-tech text-indigo-300 uppercase mb-1">MENTOR AI // DELIKATNA WSKAZÓWKA</div>
+            <div class="text-xs sm:text-sm text-slate-100 leading-relaxed">${escapeHtml(aiText)}</div>
+          `;
+        } else {
+          loadingBox.remove();
+        }
+      } catch (err) {
+        loadingBox.remove();
+      }
+    }
+
+    function renderHintContent() {
+      const c = getCase();
+      const contentEl = document.getElementById('hint-content');
+      const labelEl = document.getElementById('hint-level-label');
+      const btnMore = document.getElementById('btn-more-hint');
+      if (!contentEl) return;
+
+      const stage = getCurrentHintStage();
+      const stageHints = (c.hints && c.hints[stage]) || [];
+      const visible = stageHints.slice(0, currentHintLevel);
+
+      contentEl.innerHTML = visible.length
+        ? visible
+            .map((h, i) => `
+              <div class="p-3.5 rounded-xl bg-[#0b0f17] border border-slate-800">
+                <div class="text-[10px] font-mono-tech text-amber-400 uppercase mb-1">WSKAZÓWKA #${i + 1}</div>
+                <div class="text-xs sm:text-sm text-slate-200 leading-relaxed">${escapeHtml(h)}</div>
+              </div>
+            `)
+            .join('')
+        : '<div class="text-xs text-slate-400">Brak dodatkowych podpowiedzi dla tego etapu.</div>';
+
+      const maxLevels = Math.max(1, stageHints.length);
+      if (labelEl) labelEl.textContent = `Poziom ${Math.min(currentHintLevel, maxLevels)} z ${maxLevels}`;
+      if (btnMore) btnMore.classList.toggle('hidden', currentHintLevel >= maxLevels);
     }
 
     function revealNextHintLevel() {
-      currentHintLevel++;
       const st = getState();
+      currentHintLevel = Math.min(3, currentHintLevel + 1);
       st.hintsUsed = (st.hintsUsed || 0) + 1;
       saveState();
       renderHintContent();
@@ -3246,7 +3303,6 @@
       stopTTS();
       const c = getCase();
       stateByCase[activeCaseId] = createInitialStateForCase(c);
-      spokenGreetings.clear();
       saveState();
       closeModal('modal-reset');
       closeModal('modal-victory');
@@ -3254,16 +3310,16 @@
       showToast('Sprawa została zresetowana.', 'amber');
     }
 
-    // =========================================================================
-    // 17. PANEL ADMINA: LOGOWANIE, IMPORTER CSV I OBSADA GŁOSOWA
-    // =========================================================================
     function openAdminModal() {
       if (isAdminLoggedIn) {
         renderAdminPanel();
         openModal('modal-admin-panel');
       } else {
         const err = document.getElementById('admin-login-error');
-        if (err) err.classList.add('hidden');
+        if (err) {
+          err.classList.add('hidden');
+          err.textContent = '';
+        }
         openModal('modal-admin-login');
       }
     }
