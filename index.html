@@ -260,7 +260,7 @@
             <span>5. OŚ CZASU &amp; NOTATKI</span>
           </button>
           <button type="button" data-tab="indictment" onclick="switchTab('indictment')" class="nav-btn px-3.5 py-2 rounded-lg text-xs sm:text-sm font-semibold whitespace-nowrap flex items-center gap-2 transition cursor-pointer bg-slate-900/90 text-slate-300 hover:bg-slate-800 border border-slate-800">
-            <span>6. AKT OSKARŻENIA</span>
+            <span id="nav-indictment-label">🔒 6. AKT OSKARŻENIA</span>
           </button>
           <button type="button" data-tab="ranking" onclick="switchTab('ranking')" class="nav-btn px-3.5 py-2 rounded-lg text-xs sm:text-sm font-semibold whitespace-nowrap flex items-center gap-2 transition cursor-pointer bg-slate-900/90 text-slate-300 hover:bg-slate-800 border border-slate-800">
             <span>7. RANKING</span>
@@ -481,14 +481,45 @@
             <div>
               <div class="text-xs font-mono-tech text-red-400 uppercase tracking-widest">PROKURATURA REJONOWA // WNIOSEK KOŃCOWY</div>
               <h2 id="indictment-title" class="text-xl font-bold text-slate-100 mt-1">AKT OSKARŻENIA — SPRAWA #01</h2>
-              <p class="text-xs sm:text-sm text-slate-400 mt-1">
+              <p id="indictment-desc" class="text-xs sm:text-sm text-slate-400 mt-1">
                 Wypełnij wszystkie kluczowe ustalenia śledztwa na podstawie zebranych dowodów. System oceni poprawność raportu bez zdradzania odpowiedzi.
               </p>
             </div>
             <span class="stamp text-red-500 hidden sm:inline-block">TAJNE</span>
           </div>
 
-          <form onsubmit="submitIndictment(event)" class="space-y-5">
+          <!-- Blokada Aktu Oskarżenia (żeby nie spoilerował rozwiązania na starcie) -->
+          <div id="indictment-locked" class="hidden rounded-xl bg-[#0b0f17] border border-amber-500/40 p-6 sm:p-8 text-center space-y-5">
+            <div class="w-12 h-12 mx-auto rounded-full bg-amber-500/10 border border-amber-500/40 flex items-center justify-center text-2xl">
+              🔒
+            </div>
+            <div class="space-y-1.5">
+              <h3 class="text-base sm:text-lg font-bold text-white">Akt oskarżenia jest zablokowany</h3>
+              <p class="text-xs sm:text-sm text-slate-400 max-w-md mx-auto leading-relaxed">
+                Prokurator nie przyjmie wniosku bez kompletnego materiału dowodowego. Zbierz brakujące akta w Bazie Policyjnej oraz rozwiąż sprzeczności, aby odblokować formularz oskarżenia.
+              </p>
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 max-w-md mx-auto text-left font-mono-tech text-xs">
+              <div class="p-3 rounded-lg bg-slate-900/80 border border-slate-800">
+                <div class="text-slate-500 uppercase text-[10px]">Zebrane akta</div>
+                <div id="ind-lock-docs" class="text-sm font-bold text-amber-400 mt-0.5">0 / 10</div>
+              </div>
+              <div class="p-3 rounded-lg bg-slate-900/80 border border-slate-800">
+                <div class="text-slate-500 uppercase text-[10px]">Przełomy (Detektor)</div>
+                <div id="ind-lock-bt" class="text-sm font-bold text-emerald-400 mt-0.5">0 / 3</div>
+              </div>
+            </div>
+            <div class="flex flex-wrap justify-center gap-2.5 pt-2">
+              <button type="button" onclick="switchTab('database')" class="px-4 py-2 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/50 text-amber-300 text-xs font-bold cursor-pointer transition">
+                Przejdź do Bazy Policyjnej →
+              </button>
+              <button type="button" onclick="switchTab('detector')" class="px-4 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-semibold cursor-pointer transition">
+                Otwórz Detektor Sprzeczności →
+              </button>
+            </div>
+          </div>
+
+          <form id="indictment-form" onsubmit="submitIndictment(event)" class="space-y-5">
             <div id="indictment-fields" class="space-y-5"></div>
             <div id="indictment-result" class="hidden rounded-xl p-4 border"></div>
             <button type="submit" class="w-full py-3.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-sm tracking-widest uppercase transition cursor-pointer shadow-lg shadow-amber-950/40">
@@ -2067,20 +2098,13 @@
       const target = document.getElementById(`tab-${tabName}`);
       if (target) target.classList.remove('hidden');
 
-      document.querySelectorAll('.nav-btn').forEach((btn) => {
-        const isActive = btn.dataset.tab === tabName;
-        btn.className = isActive
-          ? 'nav-btn px-3.5 py-2 rounded-lg text-xs sm:text-sm font-semibold whitespace-nowrap flex items-center gap-2 transition cursor-pointer bg-amber-500 text-slate-950'
-          : 'nav-btn px-3.5 py-2 rounded-lg text-xs sm:text-sm font-semibold whitespace-nowrap flex items-center gap-2 transition cursor-pointer bg-slate-900/90 text-slate-300 hover:bg-slate-800 border border-slate-800';
-      });
-
-      if (tabName === 'docs') renderDocs();
-      if (tabName === 'database') renderDatabase();
-      if (tabName === 'interrogation') renderInterrogation(true);
-      if (tabName === 'detector') renderDetector();
-      if (tabName === 'timeline') renderTimeline();
-      if (tabName === 'indictment') renderIndictment();
-      if (tabName === 'ranking') renderRanking();
+    function isIndictmentUnlocked() {
+      const c = getCase();
+      const st = getState();
+      const totalDocs = Object.keys(c.documents || {}).length;
+      const totalBt = (c.contradictions?.pairs || []).length;
+      const reqDocs = Math.max(1, Math.ceil(totalDocs * 0.99));
+      return st.unlockedDocs.length >= reqDocs && st.breakthroughIds.length >= totalBt;
     }
 
     function updateHeaderStats() {
@@ -2092,10 +2116,17 @@
       const statBt = document.getElementById('stat-breakthroughs');
       const docsCountLabel = document.getElementById('docs-count-label');
       const badge = document.getElementById('badge-new-docs');
+      const indLabel = document.getElementById('nav-indictment-label');
 
       if (statDocs) statDocs.textContent = `${st.unlockedDocs.length}/${totalDocs}`;
       if (statBt) statBt.textContent = `${st.breakthroughIds.length}/${totalBt}`;
       if (docsCountLabel) docsCountLabel.textContent = `${st.unlockedDocs.length} / ${totalDocs}`;
+
+      if (indLabel) {
+        indLabel.textContent = isIndictmentUnlocked()
+          ? '6. AKT OSKARŻENIA'
+          : '🔒 6. AKT OSKARŻENIA';
+      }
 
       if (badge) {
         if (st.unreadDocs.length > 0) {
@@ -2903,13 +2934,34 @@
     // =========================================================================
     function renderIndictment() {
       const c = getCase();
+      const st = getState();
       const titleEl = document.getElementById('indictment-title');
+      const lockedEl = document.getElementById('indictment-locked');
+      const formEl = document.getElementById('indictment-form');
       const fieldsEl = document.getElementById('indictment-fields');
       const resEl = document.getElementById('indictment-result');
+      const lockDocsEl = document.getElementById('ind-lock-docs');
+      const lockBtEl = document.getElementById('ind-lock-bt');
       if (!fieldsEl) return;
 
       if (titleEl) titleEl.textContent = `AKT OSKARŻENIA — ${c.title}`;
       if (resEl) resEl.classList.add('hidden');
+
+      const totalDocs = Object.keys(c.documents || {}).length;
+      const totalBt = (c.contradictions?.pairs || []).length;
+      const reqDocs = Math.max(1, Math.ceil(totalDocs * 0.99));
+
+      if (!isIndictmentUnlocked()) {
+        if (lockedEl) lockedEl.classList.remove('hidden');
+        if (formEl) formEl.classList.add('hidden');
+        fieldsEl.innerHTML = '';
+        if (lockDocsEl) lockDocsEl.textContent = `${st.unlockedDocs.length} / ${totalDocs} (min. ${reqDocs})`;
+        if (lockBtEl) lockBtEl.textContent = `${st.breakthroughIds.length} / ${totalBt}`;
+        return;
+      }
+
+      if (lockedEl) lockedEl.classList.add('hidden');
+      if (formEl) formEl.classList.remove('hidden');
 
       fieldsEl.innerHTML = (c.indictment || [])
         .map((q) => `
