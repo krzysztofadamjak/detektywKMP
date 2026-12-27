@@ -1871,6 +1871,8 @@
           if (proxyResp.ok) {
             return await proxyResp.json();
           }
+          const errText = await proxyResp.text().catch(() => '');
+          console.error(`[GEMINI PROXY] ${model} HTTP ${proxyResp.status}:`, errText);
         } catch (proxyErr) {
           console.warn('Proxy /api/gemini niedostępne, sprawdzam fallback:', proxyErr);
         }
@@ -1886,7 +1888,11 @@
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload)
       });
-      if (!directResp.ok) throw new Error(`Gemini HTTP ${directResp.status}`);
+      if (!directResp.ok) {
+        const errText = await directResp.text().catch(() => '');
+        console.error(`[GEMINI DIRECT] ${model} HTTP ${directResp.status}:`, errText);
+        throw new Error(`Gemini HTTP ${directResp.status}`);
+      }
       return await directResp.json();
     }
 
@@ -2625,10 +2631,14 @@
 
       let replyText = '';
       try {
-        const historyContents = st.interrogations[suspect.id].slice(-8).map((m) => ({
+        const rawHistory = st.interrogations[suspect.id].slice(-8).map((m) => ({
           role: m.role === 'user' ? 'user' : 'model',
           parts: [{ text: m.attachedDocCode ? `[Śledczy okazuje dowód ${m.attachedDocCode}] ${m.text}` : m.text }]
         }));
+        // Gemini API wymaga, aby lista contents zaczynała się od roli 'user'
+        const firstUserIdx = rawHistory.findIndex((m) => m.role === 'user');
+        const historyContents = firstUserIdx >= 0 ? rawHistory.slice(firstUserIdx) : rawHistory;
+
         const docContext = attachedDoc
           ? `\n\nŚledczy właśnie okazał Ci dokument ${attachedDoc.code} (${attachedDoc.title}): ${stripHtmlToText(attachedDoc.content).slice(0, 600)}`
           : '';
