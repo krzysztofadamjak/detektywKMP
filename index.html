@@ -2098,6 +2098,22 @@
       const target = document.getElementById(`tab-${tabName}`);
       if (target) target.classList.remove('hidden');
 
+      document.querySelectorAll('.nav-btn').forEach((btn) => {
+        const isActive = btn.dataset.tab === tabName;
+        btn.className = isActive
+          ? 'nav-btn px-3.5 py-2 rounded-lg text-xs sm:text-sm font-semibold whitespace-nowrap flex items-center gap-2 transition cursor-pointer bg-amber-500 text-slate-950'
+          : 'nav-btn px-3.5 py-2 rounded-lg text-xs sm:text-sm font-semibold whitespace-nowrap flex items-center gap-2 transition cursor-pointer bg-slate-900/90 text-slate-300 hover:bg-slate-800 border border-slate-800';
+      });
+
+      if (tabName === 'docs') renderDocs();
+      else if (tabName === 'database') renderDatabase();
+      else if (tabName === 'interrogation') renderInterrogation(true);
+      else if (tabName === 'detector') renderDetector();
+      else if (tabName === 'timeline') renderTimeline();
+      else if (tabName === 'indictment') renderIndictment();
+      else if (tabName === 'ranking') renderRanking();
+    }
+
     function isIndictmentUnlocked() {
       const c = getCase();
       const st = getState();
