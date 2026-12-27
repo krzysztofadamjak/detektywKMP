@@ -1859,12 +1859,36 @@
       return '';
     }
 
-    function pcmBase64ToWavUrl(base64Pcm, sampleRate = 24000) {
-      const binaryStr = atob(base64Pcm);
-      const pcmBytes = new Uint8Array(binaryStr.length);
-      for (let i = 0; i < binaryStr.length; i++) {
-        pcmBytes[i] = binaryStr.charCodeAt(i);
+    async function callGeminiProxyOrDirect(model, payload) {
+      // 1. Najpierw próbujemy bezpiecznego proxy /api/gemini (zmienna GEMINI_API_KEY na Vercel)
+      if (window.location.protocol === 'https:' || window.location.protocol === 'http:') {
+        try {
+          const proxyResp = await fetch('/api/gemini', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ model, payload })
+          });
+          if (proxyResp.ok) {
+            return await proxyResp.json();
+          }
+        } catch (proxyErr) {
+          console.warn('Proxy /api/gemini niedostępne, sprawdzam fallback:', proxyErr);
+        }
       }
+
+      // 2. Fallback: opcjonalny klucz wpisany lokalnie w Panelu Administratora
+      const apiKey = getEffectiveGeminiKey();
+      if (!apiKey) return null;
+
+      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+      const directResp = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+      if (!directResp.ok) throw new Error(`Gemini HTTP ${directResp.status}`);
+      return await directResp.json();
+    }
       const buffer = new ArrayBuffer(44 + pcmBytes.length);
       const view = new DataView(buffer);
       const writeStr = (offset, s) => {
@@ -1963,35 +1987,23 @@
       }
 
       const apiKey = getEffectiveGeminiKey();
-      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-tts:generateContent?key=${encodeURIComponent(apiKey)}`;
       const promptText = voiceStyle
         ? `Powiedz po polsku ${voiceStyle}: ${cleanText}`
         : `Powiedz po polsku naturalnym głosem: ${cleanText}`;
 
-      if (!apiKey) {
-        speakWithBrowserFallback(cleanText, voiceName, onEnded);
-        return;
-      }
-
       isTtsLoading = true;
       try {
-        const resp = await fetch(endpoint, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            contents: [{ parts: [{ text: promptText }] }],
-            generationConfig: {
-              responseModalities: ['AUDIO'],
-              speechConfig: {
-                voiceConfig: {
-                  prebuiltVoiceConfig: { voiceName }
-                }
+        const data = await callGeminiProxyOrDirect('gemini-2.5-flash-preview-tts', {
+          contents: [{ parts: [{ text: promptText }] }],
+          generationConfig: {
+            responseModalities: ['AUDIO'],
+            speechConfig: {
+              voiceConfig: {
+                prebuiltVoiceConfig: { voiceName }
               }
             }
-          })
+          }
         });
-        if (!resp.ok) throw new Error(`TTS HTTP ${resp.status}`);
-        const data = await resp.json();
         const inlineData = data?.candidates?.[0]?.content?.parts?.[0]?.inlineData;
         if (!inlineData || !inlineData.data) throw new Error('Brak audio w odpowiedzi TTS');
         const wavUrl = pcmBase64ToWavUrl(inlineData.data, 24000);
@@ -2605,37 +2617,24 @@
       }
 
       let replyText = '';
-      const apiKey = getEffectiveGeminiKey();
+      try {
+        const historyContents = st.interrogations[suspect.id].slice(-8).map((m) => ({
+          role: m.role === 'user' ? 'user' : 'model',
+          parts: [{ text: m.attachedDocCode ? `[Śledczy okazuje dowód ${m.attachedDocCode}] ${m.text}` : m.text }]
+        }));
+        const docContext = attachedDoc
+          ? `\n\nŚledczy właśnie okazał Ci dokument ${attachedDoc.code} (${attachedDoc.title}): ${stripHtmlToText(attachedDoc.content).slice(0, 600)}`
+          : '';
 
-      if (apiKey) {
-        try {
-          const historyContents = st.interrogations[suspect.id].slice(-8).map((m) => ({
-            role: m.role === 'user' ? 'user' : 'model',
-            parts: [{ text: m.attachedDocCode ? `[Śledczy okazuje dowód ${m.attachedDocCode}] ${m.text}` : m.text }]
-          }));
-          const docContext = attachedDoc
-            ? `\n\nŚledczy właśnie okazał Ci dokument ${attachedDoc.code} (${attachedDoc.title}): ${stripHtmlToText(attachedDoc.content).slice(0, 600)}`
-            : '';
-
-          const resp = await fetch(
-            `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`,
-            {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                systemInstruction: {
-                  parts: [{ text: (suspect.systemPrompt || '') + docContext }]
-                },
-                contents: historyContents
-              })
-            }
-          );
-          if (!resp.ok) throw new Error(`Gemini HTTP ${resp.status}`);
-          const data = await resp.json();
-          replyText = data?.candidates?.[0]?.content?.parts?.[0]?.text?.trim() || '';
-        } catch (err) {
-          console.warn('Fallback przesłuchania offline:', err);
-        }
+        const data = await callGeminiProxyOrDirect('gemini-2.5-flash', {
+          systemInstruction: {
+            parts: [{ text: (suspect.systemPrompt || '') + docContext }]
+          },
+          contents: historyContents
+        });
+        replyText = data?.candidates?.[0]?.content?.parts?.[0]?.text?.trim() || '';
+      } catch (err) {
+        console.warn('Fallback przesłuchania offline:', err);
       }
 
       if (!replyText) {
@@ -3827,4 +3826,4 @@
     }
   </script>
 </body>
-</html>
+</html> 
