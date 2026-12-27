@@ -1889,6 +1889,13 @@
       if (!directResp.ok) throw new Error(`Gemini HTTP ${directResp.status}`);
       return await directResp.json();
     }
+
+    function pcmBase64ToWavUrl(base64Pcm, sampleRate = 24000) {
+      const binaryStr = atob(base64Pcm);
+      const pcmBytes = new Uint8Array(binaryStr.length);
+      for (let i = 0; i < binaryStr.length; i++) {
+        pcmBytes[i] = binaryStr.charCodeAt(i);
+      }
       const buffer = new ArrayBuffer(44 + pcmBytes.length);
       const view = new DataView(buffer);
       const writeStr = (offset, s) => {
@@ -3826,4 +3833,4 @@
     }
   </script>
 </body>
-</html> 
+</html>
