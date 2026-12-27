@@ -76,7 +76,7 @@
   <!-- POWIADOMIENIA TOAST -->
   <div id="toast-container" class="fixed bottom-4 right-4 z-[60] flex flex-col gap-2 pointer-events-none max-w-sm"></div>
 
-  <!-- EKRAN LOGOWANIA (PIERWSZY EKRAN APLIKACJI) -->
+  <!-- EKRAN LOGOWANIA / REJESTRACJI (PIERWSZY EKRAN APLIKACJI) -->
   <div id="login-screen" class="fixed inset-0 z-50 flex items-center justify-center bg-[#060911] p-4 overflow-y-auto">
     <div class="absolute inset-0 pointer-events-none opacity-25" style="background: radial-gradient(circle at 50% 25%, rgba(245, 158, 11, 0.22), transparent 60%);"></div>
     <div class="relative w-full max-w-md bg-[#111827] border border-slate-800 rounded-2xl p-6 sm:p-8 shadow-2xl space-y-6 animate-fade-in">
@@ -91,23 +91,50 @@
         </div>
         <h1 class="text-2xl font-extrabold text-white tracking-tight">ARCHIWUM: ZIMNA SPRAWA</h1>
         <p class="text-xs sm:text-sm text-slate-400 leading-relaxed">
-          Zaloguj się kontem śledczego, aby uzyskać dostęp do akt spraw, bazy policyjnej oraz pokoju przesłuchań z syntezą głosu AI.
+          Zaloguj się lub utwórz konto śledczego, aby uzyskać dostęp do akt spraw, bazy policyjnej oraz pokoju przesłuchań z syntezą głosu AI.
         </p>
       </div>
 
+      <!-- Aktywna sesja -->
       <div id="login-screen-account-box" class="hidden p-3.5 rounded-xl bg-emerald-950/25 border border-emerald-500/40 text-center space-y-2.5">
-        <div class="text-xs font-mono-tech text-emerald-400 uppercase">AKTYWNA SESJA GOOGLE</div>
+        <div class="text-xs font-mono-tech text-emerald-400 uppercase">AKTYWNA SESJA ŚLEDCZEGO</div>
         <div id="login-screen-user-name" class="text-sm font-bold text-white"></div>
         <button type="button" onclick="enterGame()" class="w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-sm tracking-wide uppercase transition cursor-pointer shadow-lg">
           WEJDŹ DO TERMINALA →
         </button>
       </div>
 
-      <div id="login-screen-actions" class="space-y-3">
-        <button type="button" id="btn-login-google-main" onclick="handleGoogleSignIn('login-screen')" class="w-full py-3.5 px-4 rounded-xl bg-white hover:bg-slate-100 disabled:opacity-60 text-slate-900 font-bold text-sm flex items-center justify-center gap-2.5 transition cursor-pointer shadow-lg">
-          <svg class="w-4 h-4" viewBox="0 0 24 24"><path fill="#EA4335" d="M12 5c1.6 0 3 .6 4.1 1.6l3.1-3.1C17.3 1.7 14.8 1 12 1 7.4 1 3.5 3.6 1.6 7.4l3.7 2.8C6.2 7.2 8.9 5 12 5z"/><path fill="#4285F4" d="M23.5 12.3c0-.8-.1-1.6-.2-2.3H12v4.5h6.5c-.3 1.5-1.1 2.8-2.4 3.6l3.7 2.9c2.2-2 3.7-5 3.7-8.7z"/><path fill="#FBBC05" d="M5.3 14.8c-.2-.7-.4-1.5-.4-2.3s.1-1.6.4-2.3L1.6 7.4C.6 9.4 0 11.6 0 14s.6 4.6 1.6 6.6l3.7-2.8z"/><path fill="#34A853" d="M12 23c3.2 0 6-1.1 8-3l-3.7-2.9c-1.1.7-2.5 1.2-4.3 1.2-3.1 0-5.8-2.1-6.7-5L1.6 16.1C3.5 19.9 7.4 23 12 23z"/></svg>
-          <span id="btn-login-google-text">Zaloguj się przez Google</span>
-        </button>
+      <!-- Zakładki Logowanie / Rejestracja -->
+      <div id="login-screen-actions" class="space-y-4">
+        <div class="grid grid-cols-2 gap-1 rounded-xl bg-[#0b0f17] p-1 border border-slate-800">
+          <button type="button" id="tab-auth-login" onclick="switchAuthTab('login')" class="rounded-lg bg-amber-500 px-3 py-2 text-xs sm:text-sm font-bold text-slate-950 transition cursor-pointer">
+            Logowanie
+          </button>
+          <button type="button" id="tab-auth-register" onclick="switchAuthTab('register')" class="rounded-lg px-3 py-2 text-xs sm:text-sm font-semibold text-slate-400 hover:text-white transition cursor-pointer">
+            Rejestracja
+          </button>
+        </div>
+
+        <form id="auth-email-form" onsubmit="handleEmailAuthSubmit(event)" class="space-y-3">
+          <div id="auth-nickname-group" class="hidden">
+            <label for="auth-nickname" class="block text-[11px] font-mono-tech text-slate-400 uppercase mb-1">Nick śledczego (3–20 znaków)</label>
+            <input type="text" id="auth-nickname" minlength="3" maxlength="20" placeholder="np. Komisarz_Poznan" class="w-full bg-[#0b0f17] border border-slate-700 focus:border-amber-500 rounded-xl px-4 py-2.5 text-sm font-mono-tech text-white placeholder-slate-500 outline-none" />
+          </div>
+
+          <div>
+            <label for="auth-email" class="block text-[11px] font-mono-tech text-slate-400 uppercase mb-1">Adres e-mail</label>
+            <input type="email" id="auth-email" required autocomplete="email" placeholder="sledczy@przyklad.pl" class="w-full bg-[#0b0f17] border border-slate-700 focus:border-amber-500 rounded-xl px-4 py-2.5 text-sm text-white placeholder-slate-500 outline-none" />
+          </div>
+
+          <div>
+            <label for="auth-password" class="block text-[11px] font-mono-tech text-slate-400 uppercase mb-1">Hasło (min. 6 znaków)</label>
+            <input type="password" id="auth-password" required minlength="6" autocomplete="current-password" placeholder="••••••••" class="w-full bg-[#0b0f17] border border-slate-700 focus:border-amber-500 rounded-xl px-4 py-2.5 text-sm text-white placeholder-slate-500 outline-none" />
+          </div>
+
+          <button type="submit" id="btn-auth-submit" class="w-full py-3 px-4 rounded-xl bg-amber-500 hover:bg-amber-400 disabled:opacity-60 text-slate-950 font-bold text-sm transition cursor-pointer shadow-lg">
+            Zaloguj się
+          </button>
+        </form>
 
         <button type="button" onclick="enterAsGuest()" class="w-full py-3 px-4 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 font-semibold text-xs sm:text-sm transition cursor-pointer">
           Wejdź jako Gość (bez synchronizacji konta)
@@ -125,11 +152,11 @@
     </div>
   </div>
 
-  <!-- MODAL: WYBÓR NICKU GRACZA (PIERWSZE LOGOWANIE GOOGLE / EDYCJA) -->
+  <!-- MODAL: WYBÓR / EDYCJA NICKU GRACZA -->
   <div id="modal-nickname" class="fixed inset-0 z-[55] hidden items-center justify-center bg-black/85 backdrop-blur-md p-4">
     <div class="bg-[#111827] border border-amber-500/50 rounded-2xl max-w-md w-full p-6 shadow-2xl animate-fade-in space-y-5">
       <div>
-        <div class="text-[10px] font-mono-tech text-amber-400 uppercase tracking-widest">PIERWSZA REJESTRACJA ŚLEDCZEGO</div>
+        <div class="text-[10px] font-mono-tech text-amber-400 uppercase tracking-widest">PROFIL ŚLEDCZEGO</div>
         <h3 class="text-lg font-bold text-white mt-1">Wybierz swój nick gracza</h3>
         <p class="text-xs sm:text-sm text-slate-400 mt-1">
           Pod tym pseudonimem będziesz widoczny w tabeli rankingu śledczych.
@@ -163,7 +190,7 @@
           </div>
           <div>
             <div class="text-[10px] sm:text-xs font-mono-tech tracking-widest text-amber-500/90 uppercase">
-              SYSTEM ANALITYCZNY KWP // ARCHIWUM ZIMNYCH SPRAW v5.1
+              SYSTEM ANALITYCZNY KWP // ARCHIWUM ZIMNYCH SPRAW v5.2
             </div>
             <div class="flex flex-wrap items-center gap-2 mt-0.5">
               <select id="case-selector" onchange="switchCase(this.value)" class="bg-slate-900 border border-slate-700 hover:border-amber-500/60 rounded-md px-2 py-0.5 text-xs sm:text-sm font-bold text-amber-400 outline-none cursor-pointer max-w-[240px] sm:max-w-xs truncate">
@@ -201,8 +228,7 @@
           <button type="button" id="btn-autospeak-global" onclick="toggleAutoSpeak()" class="px-2.5 py-1.5 rounded-md bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/40 text-emerald-300 text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer" title="Włącz lub wyłącz automatyczne odtwarzanie głosów AI">
             <span id="global-autospeak-label">🔊 Głosy: WŁ</span>
           </button>
-          <button type="button" id="btn-google-auth" onclick="openAuthModal()" class="px-2.5 py-1.5 rounded-md bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer">
-            <svg class="w-3.5 h-3.5" viewBox="0 0 24 24"><path fill="#EA4335" d="M12 5c1.6 0 3 .6 4.1 1.6l3.1-3.1C17.3 1.7 14.8 1 12 1 7.4 1 3.5 3.6 1.6 7.4l3.7 2.8C6.2 7.2 8.9 5 12 5z"/><path fill="#4285F4" d="M23.5 12.3c0-.8-.1-1.6-.2-2.3H12v4.5h6.5c-.3 1.5-1.1 2.8-2.4 3.6l3.7 2.9c2.2-2 3.7-5 3.7-8.7z"/><path fill="#FBBC05" d="M5.3 14.8c-.2-.7-.4-1.5-.4-2.3s.1-1.6.4-2.3L1.6 7.4C.6 9.4 0 11.6 0 14s.6 4.6 1.6 6.6l3.7-2.8z"/><path fill="#34A853" d="M12 23c3.2 0 6-1.1 8-3l-3.7-2.9c-1.1.7-2.5 1.2-4.3 1.2-3.1 0-5.8-2.1-6.7-5L1.6 16.1C3.5 19.9 7.4 23 12 23z"/></svg>
+          <button type="button" id="btn-user-auth" onclick="openAuthModal()" class="px-2.5 py-1.5 rounded-md bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer">
             <span id="auth-btn-label">Gość / Zaloguj</span>
           </button>
           <button type="button" onclick="openAdminModal()" class="px-2.5 py-1.5 rounded-md bg-slate-900 hover:bg-indigo-950/80 border border-slate-700 hover:border-indigo-500/60 text-indigo-300 text-xs font-mono-tech font-semibold transition cursor-pointer" title="Panel Administratora (Import CSV i Głosy)">
@@ -595,11 +621,11 @@
     </div>
   </div>
 
-  <!-- MODAL: LOGOWANIE GRACZA (GOOGLE) -->
+  <!-- MODAL: KONTO ŚLEDCZEGO -->
   <div id="modal-auth" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/80 backdrop-blur-sm p-4">
     <div class="bg-[#111827] border border-slate-700 rounded-2xl max-w-md w-full p-6 shadow-2xl animate-fade-in">
       <div class="flex items-center justify-between pb-3 mb-4 border-b border-slate-800">
-        <h3 class="text-base font-bold text-slate-100">Konto Śledczego (Logowanie Google)</h3>
+        <h3 class="text-base font-bold text-slate-100">Konto Śledczego</h3>
         <button type="button" onclick="closeModal('modal-auth')" class="text-slate-400 hover:text-white cursor-pointer text-xl">&times;</button>
       </div>
       <div id="auth-modal-body" class="space-y-4 text-sm text-slate-300"></div>
@@ -725,12 +751,13 @@
     import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
     import {
       getAuth,
+      setPersistence,
+      browserLocalPersistence,
+      createUserWithEmailAndPassword,
+      signInWithEmailAndPassword,
       signInAnonymously,
       signInWithCustomToken,
-      GoogleAuthProvider,
-      signInWithPopup,
-      signInWithRedirect,
-      getRedirectResult,
+      updateProfile,
       signOut,
       onAuthStateChanged
     } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
@@ -770,7 +797,8 @@
     let db = null;
     let auth = null;
     let currentUser = null;
-    let isGoogleSignedIn = false;
+    let isEmailSignedIn = false;
+    let authMode = 'login';
     let currentNickname = '';
     let isAdminLoggedIn = false;
     let hasEnteredGame = false;
@@ -1324,7 +1352,7 @@
       try {
         localStorage.setItem(`archiwum_state_${activeCaseId}`, JSON.stringify(st));
       } catch (e) {}
-      if (db && currentUser && isGoogleSignedIn) {
+      if (db && currentUser && isEmailSignedIn) {
         try {
           const ref = doc(db, 'artifacts', appId, 'users', currentUser.uid, 'progress', activeCaseId);
           setDoc(ref, { payload: JSON.stringify(st), updatedAt: Date.now() }, { merge: true }).catch(() => {});
@@ -1334,7 +1362,7 @@
 
     async function loadUserProgressFromCloud(caseId) {
       loadLocalState(caseId);
-      if (!db || !currentUser || !isGoogleSignedIn) return;
+      if (!db || !currentUser || !isEmailSignedIn) return;
       try {
         const ref = doc(db, 'artifacts', appId, 'users', currentUser.uid, 'progress', caseId);
         const snap = await getDoc(ref);
@@ -1347,8 +1375,135 @@
     }
 
     // =========================================================================
-    // 5. EKRAN LOGOWANIA, NICK GRACZA I FIREBASE AUTH / FIRESTORE
+    // 5. LOGOWANIE I REJESTRACJA (EMAIL + HASŁO) ORAZ FIREBASE FIRESTORE
     // =========================================================================
+    function switchAuthTab(mode) {
+      authMode = mode === 'register' ? 'register' : 'login';
+      const tabLogin = document.getElementById('tab-auth-login');
+      const tabReg = document.getElementById('tab-auth-register');
+      const nickGroup = document.getElementById('auth-nickname-group');
+      const nickInput = document.getElementById('auth-nickname');
+      const submitBtn = document.getElementById('btn-auth-submit');
+      const errBox = document.getElementById('login-screen-error');
+
+      if (errBox) {
+        errBox.classList.add('hidden');
+        errBox.textContent = '';
+      }
+
+      if (authMode === 'register') {
+        if (tabReg) tabReg.className = 'rounded-lg bg-amber-500 px-3 py-2 text-xs sm:text-sm font-bold text-slate-950 transition cursor-pointer';
+        if (tabLogin) tabLogin.className = 'rounded-lg px-3 py-2 text-xs sm:text-sm font-semibold text-slate-400 hover:text-white transition cursor-pointer';
+        if (nickGroup) nickGroup.classList.remove('hidden');
+        if (nickInput) nickInput.required = true;
+        if (submitBtn) submitBtn.textContent = 'Utwórz konto';
+      } else {
+        if (tabLogin) tabLogin.className = 'rounded-lg bg-amber-500 px-3 py-2 text-xs sm:text-sm font-bold text-slate-950 transition cursor-pointer';
+        if (tabReg) tabReg.className = 'rounded-lg px-3 py-2 text-xs sm:text-sm font-semibold text-slate-400 hover:text-white transition cursor-pointer';
+        if (nickGroup) nickGroup.classList.add('hidden');
+        if (nickInput) nickInput.required = false;
+        if (submitBtn) submitBtn.textContent = 'Zaloguj się';
+      }
+    }
+
+    function formatFirebaseAuthError(e) {
+      const code = e?.code || 'unknown';
+      if (code === 'auth/email-already-in-use') {
+        return 'Ten adres e-mail jest już zarejestrowany. Przejdź do zakładki „Logowanie”.';
+      }
+      if (code === 'auth/invalid-credential' || code === 'auth/wrong-password' || code === 'auth/user-not-found') {
+        return 'Nieprawidłowy adres e-mail lub hasło.';
+      }
+      if (code === 'auth/weak-password') {
+        return 'Hasło jest zbyt słabe (minimum 6 znaków).';
+      }
+      if (code === 'auth/invalid-email') {
+        return 'Podaj poprawny adres e-mail.';
+      }
+      if (code === 'auth/operation-not-allowed') {
+        return 'Włącz „Email/Password” w Firebase Console → Build → Authentication → Sign-in method.';
+      }
+      if (code === 'auth/network-request-failed') {
+        return `Błąd połączenia sieciowego z serwerem Firebase. Sprawdź internet. [${code}]`;
+      }
+      return `Błąd logowania (${code}): ${e?.message || 'nieznany błąd'}`;
+    }
+
+    async function handleEmailAuthSubmit(e) {
+      e.preventDefault();
+      const errBox = document.getElementById('login-screen-error');
+      const submitBtn = document.getElementById('btn-auth-submit');
+      const email = (document.getElementById('auth-email')?.value || '').trim();
+      const password = document.getElementById('auth-password')?.value || '';
+      const nick = (document.getElementById('auth-nickname')?.value || '').trim();
+
+      if (errBox) {
+        errBox.classList.add('hidden');
+        errBox.textContent = '';
+      }
+
+      if (!auth) {
+        if (errBox) {
+          errBox.textContent = 'Firebase Auth nie jest zainicjalizowany. Sprawdź połączenie i odśwież stronę.';
+          errBox.classList.remove('hidden');
+        }
+        return;
+      }
+
+      if (authMode === 'register' && (nick.length < 3 || nick.length > 20)) {
+        if (errBox) {
+          errBox.textContent = 'Nick musi mieć od 3 do 20 znaków.';
+          errBox.classList.remove('hidden');
+        }
+        return;
+      }
+
+      try {
+        if (submitBtn) {
+          submitBtn.disabled = true;
+          submitBtn.textContent = authMode === 'register' ? 'Tworzenie konta...' : 'Logowanie...';
+        }
+        await setPersistence(auth, browserLocalPersistence);
+
+        let cred;
+        if (authMode === 'register') {
+          cred = await createUserWithEmailAndPassword(auth, email, password);
+          currentNickname = nick;
+          try { await updateProfile(cred.user, { displayName: nick }); } catch (_) {}
+          try { localStorage.setItem(`archiwum_nick_${cred.user.uid}`, nick); } catch (_) {}
+          if (db) {
+            setDoc(doc(db, 'artifacts', appId, 'users', cred.user.uid, 'profile', 'main'), {
+              nickname: nick,
+              updatedAt: Date.now()
+            }, { merge: true }).catch(() => {});
+          }
+        } else {
+          cred = await signInWithEmailAndPassword(auth, email, password);
+          await loadUserNickname(cred.user);
+          if (!currentNickname) {
+            currentNickname = (cred.user.displayName || email.split('@')[0] || 'Śledczy').slice(0, 20);
+          }
+        }
+
+        currentUser = cred.user;
+        isEmailSignedIn = true;
+        updateAuthUI();
+        enterGame();
+        showToast(`Witaj, ${currentNickname}!`, 'emerald');
+      } catch (err) {
+        console.error('[AUTH] Email Auth error:', err);
+        if (errBox) {
+          errBox.textContent = formatFirebaseAuthError(err);
+          errBox.classList.remove('hidden');
+        }
+      } finally {
+        if (submitBtn) {
+          submitBtn.disabled = false;
+          submitBtn.textContent = authMode === 'register' ? 'Utwórz konto' : 'Zaloguj się';
+        }
+      }
+    }
+
     function enterGame() {
       hasEnteredGame = true;
       const loginEl = document.getElementById('login-screen');
@@ -1361,7 +1516,7 @@
     function enterAsGuest() {
       if (!currentNickname) currentNickname = 'Gość';
       enterGame();
-      showToast('Zalogowano w trybie Gościa. Zaloguj się przez Google, aby zapisać wynik w rankingu.', 'emerald');
+      showToast('Zalogowano w trybie Gościa. Zaloguj się kontem, aby zapisać wynik w rankingu.', 'emerald');
     }
 
     async function loadUserNickname(user) {
@@ -1384,10 +1539,9 @@
             nick = String(snap.data().nickname).trim();
             try { localStorage.setItem(`archiwum_nick_${user.uid}`, nick); } catch (ex) {}
           }
-        } catch (e) {
-          console.warn('[AUTH] Pominięto odczyt nicku z Firestore:', e?.message || e);
-        }
+        } catch (e) {}
       }
+      if (!nick && user.displayName) nick = user.displayName.slice(0, 20);
       currentNickname = nick;
       return nick;
     }
@@ -1397,7 +1551,7 @@
       const err = document.getElementById('nickname-error');
       if (err) err.classList.add('hidden');
       if (inp) {
-        const suggested = prefill || currentNickname || (currentUser?.displayName ? currentUser.displayName.split(' ')[0] : '');
+        const suggested = prefill || currentNickname || '';
         inp.value = suggested.slice(0, 20);
       }
       openModal('modal-nickname');
@@ -1419,6 +1573,9 @@
       currentNickname = nick;
       if (currentUser) {
         try { localStorage.setItem(`archiwum_nick_${currentUser.uid}`, nick); } catch (ex) {}
+        if (isEmailSignedIn) {
+          try { await updateProfile(currentUser, { displayName: nick }); } catch (_) {}
+        }
         if (db) {
           setDoc(doc(db, 'artifacts', appId, 'users', currentUser.uid, 'profile', 'main'), {
             nickname: nick,
@@ -1436,7 +1593,7 @@
       updateAuthUI();
       if (!hasEnteredGame) enterGame();
       renderRanking();
-      showToast(`Witaj, ${nick}! Twój nick został zapisany.`, 'emerald');
+      showToast(`Twój nick został zmieniony na: ${nick}`, 'emerald');
     }
 
     function showLoginScreen() {
@@ -1459,36 +1616,10 @@
         auth = getAuth(app);
         db = getFirestore(app);
 
-        // Obsługa powrotu z logowania Google przez przekierowanie (fallback dla zablokowanego popupa)
-        let returnedFromRedirect = false;
-        try {
-          const redirectRes = await getRedirectResult(auth);
-          if (redirectRes && redirectRes.user) {
-            returnedFromRedirect = true;
-            currentUser = redirectRes.user;
-            isGoogleSignedIn = !redirectRes.user.isAnonymous;
-            const existingNick = await loadUserNickname(redirectRes.user);
-            updateAuthUI();
-            if (!existingNick) {
-              openNicknameModal(redirectRes.user?.displayName?.split(' ')[0] || '');
-            } else {
-              enterGame();
-              showToast(`Zalogowano pomyślnie jako ${existingNick}!`, 'emerald');
-            }
-          }
-        } catch (redirErr) {
-          console.error('Błąd powrotu z logowania Google:', redirErr);
-          const errBox = document.getElementById('login-screen-error');
-          if (errBox) {
-            errBox.textContent = formatFirebaseAuthError(redirErr);
-            errBox.classList.remove('hidden');
-          }
-        }
-
         onAuthStateChanged(auth, async (user) => {
           currentUser = user;
-          isGoogleSignedIn = Boolean(user && !user.isAnonymous);
-          if (isGoogleSignedIn) {
+          isEmailSignedIn = Boolean(user && !user.isAnonymous);
+          if (isEmailSignedIn) {
             await loadUserNickname(user);
           } else {
             currentNickname = '';
@@ -1502,16 +1633,14 @@
           }
         });
 
-        if (!returnedFromRedirect && !auth.currentUser) {
+        if (!auth.currentUser) {
           try {
             if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
               await signInWithCustomToken(auth, __initial_auth_token);
             } else {
               await signInAnonymously(auth);
             }
-          } catch (anonErr) {
-            console.warn('Logowanie anonimowe pominięte:', anonErr?.code || anonErr);
-          }
+          } catch (anonErr) {}
         }
       } catch (err) {
         console.warn('Firebase offline/brak konfiguracji:', err);
@@ -1554,9 +1683,7 @@
           });
           leaderboardEntries = list;
           renderRanking();
-        }, (err) => {
-          console.warn('Błąd odczytu rankingu:', err);
-        });
+        }, () => {});
       } catch (e) {}
     }
 
@@ -1567,16 +1694,16 @@
       const loginUserName = document.getElementById('login-screen-user-name');
 
       if (label) {
-        if (isGoogleSignedIn && currentUser) {
-          label.textContent = currentNickname || (currentUser.displayName ? currentUser.displayName.split(' ')[0] : 'Konto Google');
+        if (isEmailSignedIn && currentUser) {
+          label.textContent = currentNickname || (currentUser.email ? currentUser.email.split('@')[0] : 'Konto');
         } else {
           label.textContent = 'Gość / Zaloguj';
         }
       }
       if (loginAccBox && loginUserName) {
-        if (isGoogleSignedIn && currentUser) {
+        if (isEmailSignedIn && currentUser) {
           const displayNick = currentNickname ? `${currentNickname} • ` : '';
-          loginUserName.textContent = `${displayNick}${currentUser.email || currentUser.displayName || 'Śledczy'}`;
+          loginUserName.textContent = `${displayNick}${currentUser.email || 'Śledczy'}`;
           loginAccBox.classList.remove('hidden');
         } else {
           loginAccBox.classList.add('hidden');
@@ -1593,144 +1720,46 @@
     function openAuthModal() {
       const body = document.getElementById('auth-modal-body');
       if (!body) return;
-      if (isGoogleSignedIn && currentUser) {
+      if (isEmailSignedIn && currentUser) {
         body.innerHTML = `
           <div class="p-3.5 rounded-xl bg-emerald-950/25 border border-emerald-500/40 space-y-1">
-            <div class="text-[10px] font-mono-tech text-emerald-400 uppercase">ZALOGOWANO PRZEZ GOOGLE</div>
-            <div class="text-sm font-bold text-white">${escapeHtml(currentNickname || currentUser.displayName || 'Śledczy')}</div>
+            <div class="text-[10px] font-mono-tech text-emerald-400 uppercase">ZALOGOWANO</div>
+            <div class="text-sm font-bold text-white">${escapeHtml(currentNickname || 'Śledczy')}</div>
             <div class="text-xs text-slate-400">${escapeHtml(currentUser.email || '')}</div>
           </div>
-          <p class="text-xs text-slate-400">Twoje postępy, notatki oraz wyniki w rankingu są synchronizowane z kontem Google.</p>
+          <p class="text-xs text-slate-400">Twoje postępy, notatki oraz wyniki w rankingu są synchronizowane z Twoim kontem.</p>
           <div class="flex flex-col gap-2 pt-1">
             <button type="button" onclick="closeModal('modal-auth'); openNicknameModal();" class="w-full py-2.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-semibold cursor-pointer transition">
               Zmień nick w rankingu
             </button>
-            <button type="button" onclick="handleGoogleSignOut()" class="w-full py-2.5 rounded-lg bg-red-950/60 hover:bg-red-900 border border-red-500/40 text-red-200 text-xs font-bold cursor-pointer transition">
-              Wyloguj się z konta Google
+            <button type="button" onclick="handleSignOut()" class="w-full py-2.5 rounded-lg bg-red-950/60 hover:bg-red-900 border border-red-500/40 text-red-200 text-xs font-bold cursor-pointer transition">
+              Wyloguj się
             </button>
           </div>
         `;
       } else {
         body.innerHTML = `
           <p class="text-xs sm:text-sm text-slate-300 leading-relaxed">
-            Grasz obecnie jako <strong>Gość</strong>. Zaloguj się przez Google, aby synchronizować postępy w chmurze i zapisywać swoje wyniki w globalnym rankingu śledczych.
+            Grasz obecnie jako <strong>Gość</strong>. Zaloguj się lub utwórz konto na ekranie startowym, aby synchronizować postępy w chmurze i zapisywać swoje wyniki w globalnym rankingu śledczych.
           </p>
-          <button type="button" onclick="handleGoogleSignIn('modal')" class="w-full py-3 px-4 rounded-xl bg-white hover:bg-slate-100 text-slate-900 font-bold text-sm flex items-center justify-center gap-2.5 transition cursor-pointer shadow-lg">
-            <svg class="w-4 h-4" viewBox="0 0 24 24"><path fill="#EA4335" d="M12 5c1.6 0 3 .6 4.1 1.6l3.1-3.1C17.3 1.7 14.8 1 12 1 7.4 1 3.5 3.6 1.6 7.4l3.7 2.8C6.2 7.2 8.9 5 12 5z"/><path fill="#4285F4" d="M23.5 12.3c0-.8-.1-1.6-.2-2.3H12v4.5h6.5c-.3 1.5-1.1 2.8-2.4 3.6l3.7 2.9c2.2-2 3.7-5 3.7-8.7z"/><path fill="#FBBC05" d="M5.3 14.8c-.2-.7-.4-1.5-.4-2.3s.1-1.6.4-2.3L1.6 7.4C.6 9.4 0 11.6 0 14s.6 4.6 1.6 6.6l3.7-2.8z"/><path fill="#34A853" d="M12 23c3.2 0 6-1.1 8-3l-3.7-2.9c-1.1.7-2.5 1.2-4.3 1.2-3.1 0-5.8-2.1-6.7-5L1.6 16.1C3.5 19.9 7.4 23 12 23z"/></svg>
-            Zaloguj się przez Google
+          <button type="button" onclick="closeModal('modal-auth'); showLoginScreen();" class="w-full py-3 px-4 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-sm transition cursor-pointer shadow-lg">
+            Przejdź do logowania / rejestracji
           </button>
-          <div id="auth-error-box" class="hidden text-xs text-amber-300 bg-amber-950/40 border border-amber-500/40 rounded-lg p-3"></div>
         `;
       }
       openModal('modal-auth');
     }
 
-    function formatFirebaseAuthError(e) {
-      const code = e?.code || 'unknown';
-      if (code === 'auth/operation-not-allowed') {
-        return `Logowanie Google nie jest włączone w Firebase Console (Authentication → Sign-in method → Google → Enable). [${code}]`;
-      }
-      if (code === 'auth/unauthorized-domain') {
-        return `Domena „${window.location.hostname}” nie jest dodana w Firebase Console → Authentication → Settings → Authorized domains. [${code}]`;
-      }
-      if (code === 'auth/popup-blocked') {
-        return `Przeglądarka zablokowała okno logowania Google. Kliknij ikonę zablokowanego okna w pasku adresu i zezwól na wyskakujące okna dla tej strony, a potem kliknij przycisk ponownie. [${code}]`;
-      }
-      if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
-        return 'Zamknięto okno logowania Google przed zakończeniem. Spróbuj ponownie.';
-      }
-      if (code === 'auth/network-request-failed') {
-        return `Błąd połączenia sieciowego z serwerem Google/Firebase. Sprawdź internet lub adblocka. [${code}]`;
-      }
-      return `Błąd logowania Google (${code}): ${e?.message || 'nieznany błąd'}`;
-    }
-
-    async function handleGoogleSignIn(source) {
-      const errBox = document.getElementById(source === 'login-screen' ? 'login-screen-error' : 'auth-error-box');
-      const mainBtn = document.getElementById('btn-login-google-main');
-      const mainBtnText = document.getElementById('btn-login-google-text');
-      if (errBox) errBox.classList.add('hidden');
-      if (!auth) {
-        if (errBox) {
-          errBox.textContent = 'Brak połączenia z Firebase Auth. Sprawdź konfigurację projektu.';
-          errBox.classList.remove('hidden');
-        }
-        return;
-      }
-      if (source === 'login-screen' && mainBtn && mainBtnText) {
-        mainBtn.disabled = true;
-        mainBtnText.textContent = 'Łączenie z Google...';
-      }
-      const provider = new GoogleAuthProvider();
-      provider.setCustomParameters({ prompt: 'select_account' });
-      try {
-        console.log('[AUTH] Otwieranie okna logowania Google...');
-        const result = await signInWithPopup(auth, provider);
-        console.log('[AUTH] Zalogowano konto Google:', result.user?.email);
-        currentUser = result.user;
-        isGoogleSignedIn = true;
-        closeModal('modal-auth');
-        const existingNick = await loadUserNickname(result.user);
-        updateAuthUI();
-        if (!existingNick) {
-          openNicknameModal(result.user?.displayName?.split(' ')[0] || '');
-        } else {
-          enterGame();
-          showToast(`Zalogowano pomyślnie jako ${existingNick}!`, 'emerald');
-        }
-      } catch (e) {
-        console.error('[AUTH] Google Sign-In error:', e);
-        if (errBox) {
-          if (e?.code === 'auth/popup-blocked') {
-            errBox.innerHTML = `
-              <div class="space-y-2.5">
-                <div>${escapeHtml(formatFirebaseAuthError(e))}</div>
-                <button type="button" onclick="handleGoogleSignInRedirect('${source}')" class="w-full py-2 px-3 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs uppercase tracking-wide cursor-pointer transition">
-                  Zaloguj w tej samej karcie (bez wyskakującego okna) →
-                </button>
-              </div>
-            `;
-          } else {
-            errBox.textContent = formatFirebaseAuthError(e);
-          }
-          errBox.classList.remove('hidden');
-        }
-      } finally {
-        if (source === 'login-screen' && mainBtn && mainBtnText) {
-          mainBtn.disabled = false;
-          mainBtnText.textContent = 'Zaloguj się przez Google';
-        }
-      }
-    }
-
-    async function handleGoogleSignInRedirect(source) {
-      const errBox = document.getElementById(source === 'login-screen' ? 'login-screen-error' : 'auth-error-box');
-      if (!auth) return;
-      const provider = new GoogleAuthProvider();
-      provider.setCustomParameters({ prompt: 'select_account' });
-      try {
-        await signInWithRedirect(auth, provider);
-      } catch (e) {
-        console.error('[AUTH] Google Redirect error:', e);
-        if (errBox) {
-          errBox.textContent = formatFirebaseAuthError(e);
-          errBox.classList.remove('hidden');
-        }
-      }
-    }
-
-    async function handleGoogleSignOut() {
+    async function handleSignOut() {
       if (auth) {
-        try {
-          await signOut(auth);
-        } catch (e) {}
+        try { await signOut(auth); } catch (e) {}
       }
-      isGoogleSignedIn = false;
+      isEmailSignedIn = false;
       currentUser = null;
       currentNickname = '';
       closeModal('modal-auth');
       showLoginScreen();
-      showToast('Wylogowano z konta Google.', 'amber');
+      showToast('Wylogowano z konta.', 'amber');
     }
 
     // =========================================================================
@@ -2955,7 +2984,7 @@
     }
 
     async function saveScoreToLeaderboard(caseId, points, elapsedSeconds, rankTitle) {
-      if (!db || !currentUser || !isGoogleSignedIn) return;
+      if (!db || !currentUser || !isEmailSignedIn) return;
       const nick = currentNickname || currentUser.displayName || 'Śledczy';
       try {
         const ref = doc(db, 'artifacts', appId, 'public', 'data', 'leaderboard', currentUser.uid);
@@ -2984,9 +3013,7 @@
           casesSolved,
           updatedAt: Date.now()
         }, { merge: true });
-      } catch (e) {
-        console.warn('Nie udało się zapisać wyniku do rankingu:', e);
-      }
+      } catch (e) {}
     }
 
     function submitIndictment(e) {
@@ -3064,15 +3091,15 @@
       const tbody = document.getElementById('ranking-table-body');
       if (!banner || !tbody) return;
 
-      if (isGoogleSignedIn && currentUser) {
+      if (isEmailSignedIn && currentUser) {
         banner.innerHTML = `
           <div>Twój nick w rankingu: <strong class="text-amber-400">${escapeHtml(currentNickname || 'Nieustawiony')}</strong></div>
           <button type="button" onclick="openNicknameModal()" class="px-3 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs text-slate-200 cursor-pointer">Zmień nick</button>
         `;
       } else {
         banner.innerHTML = `
-          <div class="text-slate-400">Grasz jako <strong>Gość</strong>. Zaloguj się przez Google, aby zapisywać swoje wyniki w tabeli.</div>
-          <button type="button" onclick="openAuthModal()" class="px-3 py-1 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs cursor-pointer">Zaloguj przez Google</button>
+          <div class="text-slate-400">Grasz jako <strong>Gość</strong>. Zaloguj się kontem, aby zapisywać swoje wyniki w tabeli.</div>
+          <button type="button" onclick="showLoginScreen()" class="px-3 py-1 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs cursor-pointer">Zaloguj się</button>
         `;
       }
 
@@ -3743,14 +3770,15 @@
     }
 
     Object.assign(window, {
+      switchAuthTab,
+      handleEmailAuthSubmit,
+      showLoginScreen,
       enterGame,
       enterAsGuest,
       openNicknameModal,
       handleNicknameSubmit,
       openAuthModal,
-      handleGoogleSignIn,
-      handleGoogleSignInRedirect,
-      handleGoogleSignOut,
+      handleSignOut,
       openAdminModal,
       handleAdminLogin,
       logoutAdmin,
