@@ -11,7 +11,7 @@ export default async function handler(req, res) {
   }
 
   try {
-    const { model = 'gemini-2.5-flash', payload } = req.body || {};
+    const { model = 'gemini-3.5-flash-lite', payload } = req.body || {};
     if (!payload) {
       return res.status(400).json({ error: 'Brak danych payload w zapytaniu.' });
     }

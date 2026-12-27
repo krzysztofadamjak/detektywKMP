@@ -2643,7 +2643,7 @@
           ? `\n\nŚledczy właśnie okazał Ci dokument ${attachedDoc.code} (${attachedDoc.title}): ${stripHtmlToText(attachedDoc.content).slice(0, 600)}`
           : '';
 
-        const data = await callGeminiProxyOrDirect('gemini-2.5-flash', {
+        const data = await callGeminiProxyOrDirect('gemini-3.5-flash-lite', {
           systemInstruction: {
             parts: [{ text: (suspect.systemPrompt || '') + docContext }]
           },
