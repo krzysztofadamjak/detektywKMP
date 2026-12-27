@@ -1681,7 +1681,18 @@
       } catch (e) {
         console.error('[AUTH] Google Sign-In error:', e);
         if (errBox) {
-          errBox.textContent = formatFirebaseAuthError(e);
+          if (e?.code === 'auth/popup-blocked') {
+            errBox.innerHTML = `
+              <div class="space-y-2.5">
+                <div>${escapeHtml(formatFirebaseAuthError(e))}</div>
+                <button type="button" onclick="handleGoogleSignInRedirect('${source}')" class="w-full py-2 px-3 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs uppercase tracking-wide cursor-pointer transition">
+                  Zaloguj w tej samej karcie (bez wyskakującego okna) →
+                </button>
+              </div>
+            `;
+          } else {
+            errBox.textContent = formatFirebaseAuthError(e);
+          }
           errBox.classList.remove('hidden');
         }
       } finally {
@@ -1692,588 +1703,146 @@
       }
     }
 
+    async function handleGoogleSignInRedirect(source) {
+      const errBox = document.getElementById(source === 'login-screen' ? 'login-screen-error' : 'auth-error-box');
+      if (!auth) return;
+      const provider = new GoogleAuthProvider();
+      provider.setCustomParameters({ prompt: 'select_account' });
+      try {
+        await signInWithRedirect(auth, provider);
+      } catch (e) {
+        console.error('[AUTH] Google Redirect error:', e);
+        if (errBox) {
+          errBox.textContent = formatFirebaseAuthError(e);
+          errBox.classList.remove('hidden');
+        }
+      }
+    }
+
     async function handleGoogleSignOut() {
-      if (!auth) {
-        closeModal('modal-auth');
-        showLoginScreen();
-        return;
-      }
-      try {
-        await signOut(auth);
-        try { await signInAnonymously(auth); } catch (e) {}
-        closeModal('modal-auth');
-        showLoginScreen();
-        showToast('Wylogowano z konta Google.', 'amber');
-      } catch (e) {}
-    }
-
-    // =========================================================================
-    // 6. PANEL ADMINA (LOGOWANIE, IMPORTER CSV, OBSADA GŁOSOWA)
-    // =========================================================================
-    function openAdminModal() {
-      if (isAdminLoggedIn) {
-        adminVoiceCaseId = casesMap[adminVoiceCaseId] ? adminVoiceCaseId : activeCaseId;
-        renderAdminCasesList();
-        renderAdminVoiceEditor();
-        openModal('modal-admin-panel');
-      } else {
-        const err = document.getElementById('admin-login-error');
-        if (err) err.classList.add('hidden');
-        openModal('modal-admin-login');
-      }
-    }
-
-    function handleAdminLogin(e) {
-      e.preventDefault();
-      const u = (document.getElementById('admin-user-input').value || '').trim();
-      const p = (document.getElementById('admin-pass-input').value || '').trim();
-      const err = document.getElementById('admin-login-error');
-      if (u === ADMIN_CREDENTIALS.user && p === ADMIN_CREDENTIALS.pass) {
-        isAdminLoggedIn = true;
-        closeModal('modal-admin-login');
-        adminVoiceCaseId = casesMap[adminVoiceCaseId] ? adminVoiceCaseId : activeCaseId;
-        renderAdminCasesList();
-        renderAdminVoiceEditor();
-        openModal('modal-admin-panel');
-        showToast('Zalogowano do Panelu Administratora.', 'emerald');
-      } else {
-        err.textContent = 'Nieprawidłowy login lub hasło administratora.';
-        err.classList.remove('hidden');
-      }
-    }
-
-    function logoutAdmin() {
-      isAdminLoggedIn = false;
-      closeModal('modal-admin-panel');
-      showToast('Wylogowano z Panelu Administratora.', 'amber');
-    }
-
-    function saveAdminGeminiKey() {
-      const val = (document.getElementById('admin-gemini-key').value || '').trim();
-      customGeminiApiKey = val;
-      showToast(val ? 'Zapisano klucz Gemini API dla bieżącej sesji.' : 'Wyczyszczono własny klucz Gemini API.', 'emerald');
-    }
-
-    function parseCsvRows(text) {
-      const rows = [];
-      let row = [];
-      let cell = '';
-      let inQuotes = false;
-      const clean = text.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
-      for (let i = 0; i < clean.length; i++) {
-        const ch = clean[i];
-        if (inQuotes) {
-          if (ch === '"' && clean[i + 1] === '"') {
-            cell += '"';
-            i++;
-          } else if (ch === '"') {
-            inQuotes = false;
-          } else {
-            cell += ch;
-          }
-        } else {
-          if (ch === '"') {
-            inQuotes = true;
-          } else if (ch === ',') {
-            row.push(cell);
-            cell = '';
-          } else if (ch === '\n') {
-            row.push(cell);
-            if (row.some((c) => c.trim() !== '')) rows.push(row);
-            row = [];
-            cell = '';
-          } else {
-            cell += ch;
-          }
-        }
-      }
-      row.push(cell);
-      if (row.some((c) => c.trim() !== '')) rows.push(row);
-      return rows;
-    }
-
-    function guessGenderFromName(name) {
-      const first = (name || '').trim().split(/\s+/)[0].toLowerCase();
-      return first.endsWith('a') && first !== 'kuba' && first !== 'barnaba' ? 'female' : 'male';
-    }
-
-    function formatRichDocContent(rawText) {
-      const text = String(rawText || '').replace(/\\n/g, '\n');
-      const lines = text.split('\n');
-      let html = '';
-      let inList = false;
-      let inLogBox = false;
-
-      const formatInline = (s) => escapeHtml(s)
-        .replace(/\[\[([^\]]+)\]\]/g, '<span class="clue-tag">$1</span>')
-        .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
-        .replace(/\*([^*]+)\*/g, '<em>$1</em>');
-
-      const closeBlocks = () => {
-        if (inList) { html += '</ul>'; inList = false; }
-        if (inLogBox) { html += '</div>'; inLogBox = false; }
-      };
-
-      for (const rawLine of lines) {
-        const line = rawLine.trim();
-        if (!line) {
-          closeBlocks();
-          continue;
-        }
-        if (line.startsWith('- ') || line.startsWith('• ')) {
-          if (inLogBox) { html += '</div>'; inLogBox = false; }
-          if (!inList) { html += '<ul class="list-disc pl-5 space-y-1.5 mb-3 text-slate-300">'; inList = true; }
-          html += `<li>${formatInline(line.slice(2))}</li>`;
-        } else if (line.startsWith('[LOG]')) {
-          if (inList) { html += '</ul>'; inList = false; }
-          if (!inLogBox) { html += '<div class="bg-[#0b0f17] border border-slate-800 rounded-lg p-3.5 font-mono-tech text-xs space-y-2 mb-3">'; inLogBox = true; }
-          const logBody = line.replace(/^\[LOG\]\s*/i, '');
-          const m = logBody.match(/^(\[[^\]]+\])\s*(.*)$/);
-          if (m) {
-            html += `<div><span class="text-amber-400">${escapeHtml(m[1])}</span> ${formatInline(m[2])}</div>`;
-          } else {
-            html += `<div>${formatInline(logBody)}</div>`;
-          }
-        } else if (line.startsWith('> ')) {
-          closeBlocks();
-          html += `<p class="mb-3 italic text-slate-300 border-l-2 border-amber-500/60 pl-3">${formatInline(line.slice(2))}</p>`;
-        } else if (line.startsWith('! ')) {
-          closeBlocks();
-          html += `<p class="text-xs font-mono-tech text-amber-400/90 mt-3 mb-2">${formatInline(line.slice(2))}</p>`;
-        } else {
-          closeBlocks();
-          html += `<p class="mb-3 leading-relaxed">${formatInline(line)}</p>`;
-        }
-      }
-      closeBlocks();
-      return html || `<p class="mb-3 leading-relaxed">${formatInline(text)}</p>`;
-    }
-
-    function buildCaseFromCsv(csvText) {
-      const rows = parseCsvRows(csvText);
-      if (rows.length < 2) throw new Error('Plik CSV jest pusty lub zawiera za mało wierszy.');
-
-      const newCase = {
-        id: 'case_' + Date.now(),
-        builtIn: false,
-        title: 'NOWA SPRAWA Z CSV',
-        subtitle: 'Zaimportowana sprawa kryminalna',
-        initialDocs: [],
-        victorySummary: 'Akt oskarżenia został zatwierdzony. Sprawa zamknięta!',
-        documents: {},
-        database: [],
-        suspects: {},
-        contradictions: { statements: [], evidences: [], pairs: [] },
-        indictment: [],
-        hints: [],
-        timeline: null
-      };
-
-      const timelineEvents = [];
-      let timelineMeta = null;
-
-      let maleIdx = 0;
-      let femaleIdx = 0;
-      const maleVoices = ['Orus', 'Fenrir', 'Iapetus', 'Puck'];
-      const femaleVoices = ['Vindemiatrix', 'Kore', 'Aoede', 'Leda'];
-
-      for (let i = 1; i < rows.length; i++) {
-        const r = rows[i].map((c) => (c || '').trim());
-        const type = (r[0] || '').toUpperCase();
-        if (!type) continue;
-
-        if (type === 'META') {
-          if (r[1]) newCase.id = r[1];
-          if (r[2]) newCase.title = r[2];
-          if (r[3]) newCase.subtitle = r[3];
-          if (r[9]) newCase.victorySummary = r[9];
-        } else if (type === 'DOC') {
-          const docId = r[1] || `doc_${i}`;
-          const isInitial = (r[6] || '').toLowerCase() === 'true' || r[6] === '1';
-          if (isInitial) newCase.initialDocs.push(docId);
-          newCase.documents[docId] = {
-            id: docId,
-            code: r[3] || `AKT-${i}`,
-            category: r[4] || 'DOKUMENT',
-            date: r[5] || '',
-            title: r[2] || 'Dokument',
-            summary: r[7] || '',
-            content: formatRichDocContent(r[9] || r[7] || '')
-          };
-        } else if (type === 'DB') {
-          newCase.database.push({
-            id: r[1] || `db_${i}`,
-            module: (r[3] || 'OSOBY').toUpperCase(),
-            keywords: (r[4] || '').split('|').map((k) => normalizeQuery(k)).filter(Boolean),
-            title: r[2] || 'Rekord bazy',
-            summary: r[5] || '',
-            unlocksDoc: r[6] || null
-          });
-        } else if (type === 'SUSPECT') {
-          const sId = r[1] || `susp_${i}`;
-          const name = r[2] || 'Świadek';
-          const genderSpec = (r[6] || '').split(':');
-          const rawGender = (genderSpec[0] || '').toLowerCase();
-          const explicitVoice = genderSpec[1] ? genderSpec[1].trim() : '';
-          const gender = (rawGender === 'female' || rawGender === 'male') ? rawGender : guessGenderFromName(name);
-          const voiceName = explicitVoice || (gender === 'female'
-            ? femaleVoices[femaleIdx++ % femaleVoices.length]
-            : maleVoices[maleIdx++ % maleVoices.length]);
-          const initials = name.split(/\s+/).map((w) => w[0] || '').join('').slice(0, 2).toUpperCase() || 'SW';
-          const suggs = (r[7] || '').split('|').filter(Boolean).map((rawQ) => {
-            const parts = rawQ.trim().split('@');
-            const qText = (parts[0] || '').trim();
-            const reqDoc = parts[1] ? parts[1].trim() : null;
-            return { text: qText, requiresDoc: reqDoc, confront: qText.startsWith('⚡') };
-          });
-          newCase.suspects[sId] = {
-            id: sId,
-            name,
-            role: r[3] || 'Świadek',
-            initials,
-            gender,
-            voiceName,
-            voiceStyle: r[8] || 'naturalnym głosem',
-            avatarBg: gender === 'female' ? 'bg-pink-500/20 border-pink-500/50 text-pink-300' : 'bg-sky-500/20 border-sky-500/50 text-sky-300',
-            requiresDoc: r[4] || null,
-            greeting: r[5] || 'Słucham, w czym mogę pomóc?',
-            systemPrompt: r[9] || `Wcielasz się w ${name} (${r[3] || 'świadek'}). Odpowiadaj po polsku, krótko i w roli.`,
-            suggestedQuestions: suggs.length ? suggs : [{ text: 'Co robił(a) Pan/Pani w wieczór zdarzenia?', requiresDoc: null, confront: false }]
-          };
-        } else if (type === 'CONTRADICTION') {
-          const pairId = r[1] || `bt_${i}`;
-          const stId = `st_${pairId}`;
-          const evId = `ev_${pairId}`;
-          newCase.contradictions.statements.push({ id: stId, docId: r[3] || null, label: r[4] || 'Stwierdzenie' });
-          newCase.contradictions.evidences.push({ id: evId, docId: r[5] || null, label: r[6] || 'Dowód' });
-          newCase.contradictions.pairs.push({
-            id: pairId,
-            statementId: stId,
-            evidenceId: evId,
-            title: r[2] || 'Przełom w śledztwie',
-            desc: r[9] || 'Wykryto sprzeczność w zeznaniach.',
-            unlocksDoc: r[7] || null
-          });
-        } else if (type === 'INDICTMENT') {
-          const opts = (r[4] || '').split('|').filter(Boolean).map((pair) => {
-            const idx = pair.indexOf(':');
-            const val = idx >= 0 ? pair.slice(0, idx) : pair;
-            const lbl = idx >= 0 ? pair.slice(idx + 1) : pair;
-            return { value: val.trim(), label: lbl.trim() };
-          });
-          newCase.indictment.push({
-            id: r[1] || `q_${i}`,
-            label: r[2] || 'Pytanie końcowe',
-            correct: r[3] || (opts[0]?.value || ''),
-            options: opts
-          });
-        } else if (type === 'HINT') {
-          const stageHints = [r[2], r[3], r[4]].filter(Boolean);
-          if (stageHints.length > 0) newCase.hints.push(stageHints);
-        } else if (type === 'TIMELINE_META') {
-          timelineMeta = {
-            subtitle: r[2] || 'REKONSTRUKCJA ZDARZEŃ',
-            startTime: r[3] || '18:00',
-            endTime: r[4] || '23:30',
-            correctionBreakthroughId: r[5] || null,
-            correctionOffsetMinutes: parseInt(r[6] || '0', 10) || 0,
-            dangerZoneStart: (r[7] || '').split('-')[0] || null,
-            dangerZoneEnd: (r[7] || '').split('-')[1] || null,
-            track1Title: (r[8] || '').split('|')[0] || 'TOR 1: MONITORING / ZDARZENIA',
-            track2Title: (r[8] || '').split('|')[1] || 'TOR 2: FAKTY I ALIBI',
-            track3Title: (r[8] || '').split('|')[2] || 'TOR 3: LOGI CYFROWE (BTS / GPS)',
-            correctionTitle: r[9] || 'Korekta czasu na nagraniu',
-            correctionRawLabel: 'Zapis surowy',
-            correctionActiveLabel: 'Czas skorygowany',
-            track2Sub: r[7] ? `Czerwona strefa = kluczowe okno (${r[7]})` : 'Potwierdzone fakty',
-            track3EmptyText: 'Odkryj logi cyfrowe w Bazie Policyjnej, aby zobaczyć ten tor.'
-          };
-        } else if (type === 'TIMELINE') {
-          timelineEvents.push({
-            track: parseInt(r[3] || '1', 10) || 1,
-            label: r[2] || 'Zdarzenie',
-            startTime: r[4] || '19:00',
-            endTime: r[5] || '19:45',
-            color: r[6] || 'sky',
-            applyCorrection: (r[7] || '').toLowerCase() === 'true' || r[7] === '1',
-            requiresDoc: r[8] || null
-          });
-        }
-      }
-
-      if (newCase.hints.length === 0) {
-        newCase.hints = [[
-          'Przejrzyj dokładnie akta startowe i zwróć uwagę na wyróżnione na żółto tropy.',
-          'Wpisz znalezione numery, nazwiska lub nazwy firm w zakładce 2. BAZA POLICYJNA.',
-          'Połącz sprzeczne zeznania z dowodami w Detektorze Sprzeczności, a potem złóż Akt Oskarżenia.'
-        ]];
-      }
-
-      if (timelineMeta || timelineEvents.length > 0) {
-        newCase.timeline = {
-          ...(timelineMeta || {
-            subtitle: 'REKONSTRUKCJA ZDARZEŃ',
-            startTime: '18:00',
-            endTime: '23:30',
-            correctionBreakthroughId: null,
-            correctionOffsetMinutes: 0,
-            track1Title: 'TOR 1: MONITORING / ZDARZENIA',
-            track2Title: 'TOR 2: FAKTY I ALIBI',
-            track3Title: 'TOR 3: LOGI CYFROWE',
-            track2Sub: 'Potwierdzone fakty',
-            track3EmptyText: 'Odkryj logi w Bazie Policyjnej.'
-          }),
-          events: timelineEvents
-        };
-      }
-
-      if (newCase.initialDocs.length === 0) {
-        const firstDocId = Object.keys(newCase.documents)[0];
-        if (firstDocId) newCase.initialDocs.push(firstDocId);
-      }
-      if (Object.keys(newCase.documents).length === 0) {
-        throw new Error('Brak dokumentów (wierszy typu DOC) w pliku CSV.');
-      }
-      return newCase;
-    }
-
-    function handleCsvFileUpload(e) {
-      const file = e.target.files?.[0];
-      if (!file) return;
-      const reader = new FileReader();
-      reader.onload = (ev) => {
-        document.getElementById('admin-csv-textarea').value = ev.target.result || '';
-        showToast(`Wczytano plik ${file.name}. Kliknij „Importuj i opublikuj”.`, 'emerald');
-      };
-      reader.readAsText(file, 'UTF-8');
-    }
-
-    async function importCaseFromTextarea() {
-      const raw = (document.getElementById('admin-csv-textarea').value || '').trim();
-      const fb = document.getElementById('admin-import-feedback');
-      fb.classList.remove('hidden');
-      try {
-        const parsedCase = buildCaseFromCsv(raw);
-        casesMap[parsedCase.id] = parsedCase;
-        if (db && currentUser) {
-          const ref = doc(db, 'artifacts', appId, 'public', 'data', 'cases', parsedCase.id);
-          await setDoc(ref, { payload: JSON.stringify(parsedCase), updatedAt: Date.now() });
-        }
-        renderCaseSelector();
-        renderAdminCasesList();
-        adminVoiceCaseId = parsedCase.id;
-        renderAdminVoiceEditor();
-        switchCase(parsedCase.id);
-        fb.className = 'rounded-lg p-3 text-xs bg-emerald-950/40 border border-emerald-500/40 text-emerald-300';
-        fb.textContent = `Zaimportowano sprawę „${parsedCase.title}” (${Object.keys(parsedCase.documents).length} akt, ${Object.keys(parsedCase.suspects).length} świadków).`;
-        showToast(`Dodano nową sprawę: ${parsedCase.title}`, 'emerald');
-      } catch (err) {
-        fb.className = 'rounded-lg p-3 text-xs bg-red-950/40 border border-red-500/40 text-red-300';
-        fb.textContent = `Błąd importu CSV: ${err.message}`;
-      }
-    }
-
-    async function deleteImportedCase(caseId) {
-      if (!casesMap[caseId] || casesMap[caseId].builtIn) return;
-      delete casesMap[caseId];
-      if (db && currentUser) {
+      if (auth) {
         try {
-          await deleteDoc(doc(db, 'artifacts', appId, 'public', 'data', 'cases', caseId));
+          await signOut(auth);
         } catch (e) {}
       }
-      if (activeCaseId === caseId) {
-        switchCase('case_01');
-      } else {
-        renderCaseSelector();
-      }
-      if (adminVoiceCaseId === caseId) adminVoiceCaseId = 'case_01';
-      renderAdminCasesList();
-      renderAdminVoiceEditor();
-      showToast('Usunięto zaimportowaną sprawę.', 'amber');
+      isGoogleSignedIn = false;
+      currentUser = null;
+      currentNickname = '';
+      closeModal('modal-auth');
+      showLoginScreen();
+      showToast('Wylogowano z konta Google.', 'amber');
     }
 
-    function renderAdminCasesList() {
-      const el = document.getElementById('admin-cases-list');
+    // =========================================================================
+    // 6. NARZĘDZIA POMOCNICZE, MODALE, TOASTY I FORMATOWANIE
+    // =========================================================================
+    function escapeHtml(str) {
+      if (str === null || str === undefined) return '';
+      return String(str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
+    function normalizeQuery(str) {
+      return String(str || '')
+        .toLowerCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/ł/g, 'l')
+        .replace(/[^a-z0-9]/g, '');
+    }
+
+    function formatTime(sec) {
+      const m = Math.floor((sec || 0) / 60);
+      const s = (sec || 0) % 60;
+      return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+    }
+
+    function openModal(id) {
+      const el = document.getElementById(id);
       if (!el) return;
-      el.innerHTML = Object.values(casesMap).map((c) => `
-        <div class="flex items-center justify-between gap-3 bg-slate-900/80 border border-slate-800 rounded-lg px-3.5 py-2.5">
-          <div class="min-w-0">
-            <div class="text-xs sm:text-sm font-bold text-white truncate">${escapeHtml(c.title)}</div>
-            <div class="text-[11px] font-mono-tech text-slate-400">ID: ${escapeHtml(c.id)} • Akta: ${Object.keys(c.documents || {}).length} • Świadkowie: ${Object.keys(c.suspects || {}).length}</div>
-          </div>
-          <div class="flex items-center gap-2 shrink-0">
-            ${c.builtIn
-              ? '<span class="px-2 py-0.5 rounded bg-slate-800 text-[10px] font-mono-tech text-slate-400">WBUDOWANA</span>'
-              : `<button type="button" onclick="deleteImportedCase('${escapeHtml(c.id)}')" class="px-2.5 py-1 rounded bg-red-950/60 hover:bg-red-900 border border-red-500/40 text-red-300 text-xs cursor-pointer">Usuń</button>`}
-          </div>
-        </div>
-      `).join('');
+      el.classList.remove('hidden');
+      el.classList.add('flex');
     }
 
-    function downloadCsvTemplate() {
-      const tpl = [
-        'type,id,title,col1,col2,col3,col4,col5,col6,content',
-        'META,case_02,"SPRAWA #02: ZAGINIONY KURIER","Zaginięcie furgonetki z elektroniką na obwodnicy Poznania",,,,,,,"Jan Kowalski przyznał się do ustawienia napadu. Skradziony towar odzyskano w magazynie przy ul. Głównej."',
-        'DOC,doc_01,"Protokół oględzin busa","AKT-01","RAPORT Z MIEJSCA ZDARZENIA","Poniedziałek 09:00","true","Porzucony bus przy zjeździe S11 (PO 5510X)",,"Na poboczu S11 znaleziono pustego busa o nr rej. [[PO 5510X]].\\n- Zamek boczny nie nosi śladów włamania.\\n- Kierowca twierdzi, że ktoś go zajechał ok. **22:00**.\\n! Wskazówka: Sprawdź numer pojazdu oraz telefon kierownika [[509-112-334]] w Bazie Policyjnej."',
-        'DOC,doc_02,"Wyciąg GPS i rejestr bramy","AKT-02","LOGI GPS","Poniedziałek 11:00","false","15-minutowy postój w magazynie Trans-Pol o 22:10",,"[LOG] [21:55] Zjazd z trasy S11 w kierunku ul. Głównej.\\n[LOG] [22:10 - 22:25] Postój wewnątrz magazynu [[Trans-Pol]] (otwarty kartą kierownika).\\n> Zapis GPS wyklucza wersję o napadzie na trasie."',
-        'DB,db_01,"CEPiK + GPS: Pojazd PO 5510X","CEPIK","po5510x|5510x|transpol|509112334","Nadajnik GPS wskazuje postój na magazynie firmy Trans-Pol o 22:10.","doc_02",,,',
-        'SUSPECT,jan,"Jan Kowalski","Kierownik magazynu Trans-Pol","","Słucham, panie inspektorze? O 18:00 zamknąłem magazyn i pojechałem do domu.","male:Orus","O której zamknął Pan magazyn?|⚡ Dlaczego bus stał w Pana magazynie o 22:10?@doc_02","chłodnym, opanowanym głosem","Wcielasz się w Jana Kowalskiego. Jesteś sprawcą ustawionej kradzieży. Zaprzeczasz aż do okazania logu GPS z 22:10 (AKT-02)."',
-        'CONTRADICTION,bt_1,"Przełom #1: Fałszywe alibi kierownika","doc_01","Jan Kowalski twierdzi, że magazyn był zamknięty od 18:00.","doc_02","Log GPS wskazuje otwarcie bramy kartą Jana i postój busa o 22:10.","",,"Udowodniono, że towar przeładowano w magazynie za zgodą kierownika."',
-        'TIMELINE_META,tl_01,"REKONSTRUKCJA // NIEDZIELA 18:00 – 23:30","18:00","23:30","","0","21:50-22:40","TOR 1: TRASA BUSA|TOR 2: DEKLARACJE ŚWIADKÓW|TOR 3: LOGI GPS",""',
-        'TIMELINE,ev_1,"Wyjazd z bazy","1","18:30","19:15","sky","false",""',
-        'TIMELINE,ev_2,"Zamknięcie magazynu (wg Jana)","2","18:00","18:45","amber","false",""',
-        'TIMELINE,ev_3,"GPS: Magazyn Trans-Pol","3","22:10","22:25","red","false","doc_02"',
-        'HINT,h1,"Zwróć uwagę na wyróżnione na żółto numery w AKT-01.","Wpisz PO 5510X w Bazie Policyjnej.","Wpisz PO 5510X w Bazie, połącz sprzeczność w Detektorze i wskaż Jana Kowalskiego w Akcie Oskarżenia.",,,,,,',
-        'INDICTMENT,q1,"1. Kto zorganizował kradzież towaru?","jan","jan:Jan Kowalski (kierownik magazynu)|nieznany:Przypadkowy gang z autostrady",,,,,'
-      ].join('\n');
-      const blob = new Blob([tpl], { type: 'text/csv;charset=utf-8;' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = 'szablon_sprawy_archiwum.csv';
-      a.click();
-      URL.revokeObjectURL(url);
+    function closeModal(id) {
+      const el = document.getElementById(id);
+      if (!el) return;
+      el.classList.add('hidden');
+      el.classList.remove('flex');
     }
 
-    // =========================================================================
-    // 7. OBSADA GŁOSOWA W PANELU ADMINA I SYNTEZA MOWY AI (AUTO-ODTWARZANIE)
-    // =========================================================================
-    function buildVoiceSelectOptions(selectedId) {
-      return `
-        <optgroup label="── Głosy męskie ──">
-          ${VOICE_CATALOG.male.map((v) => `<option value="${v.id}" ${v.id === selectedId ? 'selected' : ''}>${escapeHtml(v.label)}</option>`).join('')}
-        </optgroup>
-        <optgroup label="── Głosy damskie ──">
-          ${VOICE_CATALOG.female.map((v) => `<option value="${v.id}" ${v.id === selectedId ? 'selected' : ''}>${escapeHtml(v.label)}</option>`).join('')}
-        </optgroup>
-      `;
+    function showToast(message, type = 'amber') {
+      const container = document.getElementById('toast-container');
+      if (!container) return;
+      const colors = {
+        amber: 'bg-amber-950/95 border-amber-500/60 text-amber-200',
+        emerald: 'bg-emerald-950/95 border-emerald-500/60 text-emerald-200',
+        red: 'bg-red-950/95 border-red-500/60 text-red-200',
+        sky: 'bg-sky-950/95 border-sky-500/60 text-sky-200'
+      };
+      const div = document.createElement('div');
+      div.className = `pointer-events-auto px-4 py-3 rounded-xl border text-xs sm:text-sm font-medium shadow-2xl animate-fade-in ${colors[type] || colors.amber}`;
+      div.textContent = message;
+      container.appendChild(div);
+      setTimeout(() => {
+        div.style.opacity = '0';
+        div.style.transition = 'opacity 0.3s ease';
+        setTimeout(() => div.remove(), 320);
+      }, 3600);
     }
 
-    function setAdminVoiceCase(caseId) {
-      if (!casesMap[caseId]) return;
-      adminVoiceCaseId = caseId;
-      renderAdminVoiceEditor();
+    function stripHtmlToText(html) {
+      const tmp = document.createElement('div');
+      tmp.innerHTML = html || '';
+      return (tmp.textContent || tmp.innerText || '').replace(/\s+/g, ' ').trim();
     }
 
-    function renderAdminVoiceEditor() {
-      const selectEl = document.getElementById('admin-voice-case-select');
-      const body = document.getElementById('admin-voice-editor');
-      if (!selectEl || !body) return;
-
-      if (!casesMap[adminVoiceCaseId]) adminVoiceCaseId = activeCaseId;
-      selectEl.innerHTML = Object.values(casesMap).map((c) => `
-        <option value="${escapeHtml(c.id)}" ${c.id === adminVoiceCaseId ? 'selected' : ''}>${escapeHtml(c.title)}</option>
-      `).join('');
-
-      const targetCase = casesMap[adminVoiceCaseId] || getCase();
-      const suspectsArr = Object.values(targetCase.suspects || {});
-
-      body.innerHTML = `
-        <div class="bg-slate-900/80 border border-amber-500/40 rounded-xl p-3.5 space-y-2.5">
-          <div class="flex items-center justify-between gap-2">
-            <div>
-              <div class="text-[10px] font-mono-tech text-amber-400 uppercase tracking-wider">GŁÓWNY PROWADZĄCY // AKTA I PYTANIA (GLOBALNIE)</div>
-              <div class="text-sm font-bold text-white">Detektyw / Śledczy (Gracz)</div>
-            </div>
-            <button type="button" onclick="testVoice('detective')" class="px-3 py-1.5 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/50 text-amber-300 text-xs font-semibold cursor-pointer">
-              🔊 Testuj głos
-            </button>
-          </div>
-          <select onchange="setDetectiveVoice(this.value)" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-xs sm:text-sm text-slate-100 outline-none focus:border-amber-500">
-            ${buildVoiceSelectOptions(voiceConfigState.detectiveVoice)}
-          </select>
-        </div>
-
-        <div class="space-y-2.5">
-          <div class="text-[11px] font-mono-tech text-slate-400 uppercase tracking-wider">PODEJRZANI I ŚWIADKOWIE W SPRAWIE: ${escapeHtml(targetCase.title)}</div>
-          ${suspectsArr.length === 0
-            ? '<div class="text-xs text-slate-500 p-3 bg-slate-900/50 rounded-lg">Brak zdefiniowanych świadków w tej sprawie.</div>'
-            : suspectsArr.map((s) => {
-              const curVoice = getSuspectVoice(s, targetCase.id);
-              const genderBadge = s.gender === 'female'
-                ? '<span class="px-1.5 py-0.5 rounded bg-pink-500/20 text-pink-300 text-[10px] font-mono-tech">DAMSKI</span>'
-                : '<span class="px-1.5 py-0.5 rounded bg-sky-500/20 text-sky-300 text-[10px] font-mono-tech">MĘSKI</span>';
-              return `
-                <div class="bg-slate-900/80 border border-slate-800 rounded-xl p-3 space-y-2">
-                  <div class="flex items-center justify-between gap-2">
-                    <div class="flex items-center gap-2.5 min-w-0">
-                      <div class="w-8 h-8 rounded-full border flex items-center justify-center font-mono-tech font-bold text-[10px] shrink-0 ${s.avatarBg}">${escapeHtml(s.initials)}</div>
-                      <div class="min-w-0">
-                        <div class="flex items-center gap-2">
-                          <span class="text-xs sm:text-sm font-bold text-white truncate">${escapeHtml(s.name)}</span>
-                          ${genderBadge}
-                        </div>
-                        <div class="text-[11px] text-slate-400 truncate">${escapeHtml(s.role)}</div>
-                      </div>
-                    </div>
-                    <button type="button" onclick="testVoice('${s.id}', '${targetCase.id}')" class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-sky-500/20 border border-slate-700 text-sky-300 text-xs font-semibold cursor-pointer shrink-0">
-                      🔊 Testuj
-                    </button>
-                  </div>
-                  <select onchange="setSuspectVoice('${targetCase.id}', '${s.id}', this.value)" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-xs text-slate-200 outline-none focus:border-sky-500">
-                    ${buildVoiceSelectOptions(curVoice)}
-                  </select>
-                </div>
-              `;
-            }).join('')
-          }
-        </div>
-      `;
-    }
-
-    function setDetectiveVoice(voiceId) {
-      voiceConfigState.detectiveVoice = voiceId;
-      renderInterrogation();
-      showToast(`Zmieniono głos Detektywa na: ${voiceId}`, 'emerald');
-    }
-
-    async function setSuspectVoice(caseId, suspectId, voiceId) {
-      voiceConfigState.suspectOverrides[`${caseId}:${suspectId}`] = voiceId;
-      const c = casesMap[caseId];
-      if (c && c.suspects && c.suspects[suspectId]) {
-        c.suspects[suspectId].voiceName = voiceId;
-        if (db && currentUser && !c.builtIn) {
-          try {
-            const ref = doc(db, 'artifacts', appId, 'public', 'data', 'cases', c.id);
-            await setDoc(ref, { payload: JSON.stringify(c) }, { merge: true });
-          } catch (e) {}
+    function unlockDocument(docId, silent = false) {
+      const c = getCase();
+      const st = getState();
+      if (!docId || !c.documents[docId]) return false;
+      if (!st.unlockedDocs.includes(docId)) {
+        st.unlockedDocs.push(docId);
+        if (!st.unreadDocs.includes(docId)) st.unreadDocs.push(docId);
+        saveState();
+        if (!silent) {
+          const d = c.documents[docId];
+          showToast(`Odblokowano nowy dokument: ${d.code} – ${d.title}`, 'emerald');
         }
+        return true;
       }
-      renderInterrogation();
-      showToast(`Przypisano głos ${voiceId} dla wybranej osoby w sprawie.`, 'emerald');
+      return false;
     }
 
-    function testVoice(target, caseIdOverride) {
-      if (target === 'detective') {
-        speakText(
-          'Tu wydział dochodzeniowo-śledczy. Rozpoczynamy przesłuchanie w tej sprawie.',
-          voiceConfigState.detectiveVoice,
-          'stanowczym, rzeczowym głosem detektywa',
-          'test:detective'
-        );
-      } else {
-        const c = casesMap[caseIdOverride || adminVoiceCaseId] || getCase();
-        const s = c.suspects[target];
-        if (!s) return;
-        speakText(
-          s.greeting.slice(0, 180),
-          getSuspectVoice(s, c.id),
-          s.voiceStyle,
-          `test:${c.id}:${s.id}`
-        );
-      }
+    // =========================================================================
+    // 7. MODEL GŁOSOWY AI (GEMINI TTS + FALLBACK WEB SPEECH)
+    // =========================================================================
+    function getEffectiveGeminiKey() {
+      if (customGeminiApiKey) return customGeminiApiKey.trim();
+      try {
+        const stored = localStorage.getItem('archiwum_gemini_key');
+        if (stored) return stored.trim();
+      } catch (e) {}
+      return '';
     }
 
-    function pcmToWavBlobUrl(base64Pcm, sampleRate = 24000) {
-      const binStr = atob(base64Pcm);
-      const len = binStr.length;
-      const buffer = new ArrayBuffer(44 + len);
+    function pcmBase64ToWavUrl(base64Pcm, sampleRate = 24000) {
+      const binaryStr = atob(base64Pcm);
+      const pcmBytes = new Uint8Array(binaryStr.length);
+      for (let i = 0; i < binaryStr.length; i++) {
+        pcmBytes[i] = binaryStr.charCodeAt(i);
+      }
+      const buffer = new ArrayBuffer(44 + pcmBytes.length);
       const view = new DataView(buffer);
-      const writeStr = (offset, str) => {
-        for (let i = 0; i < str.length; i++) view.setUint8(offset + i, str.charCodeAt(i));
+      const writeStr = (offset, s) => {
+        for (let i = 0; i < s.length; i++) view.setUint8(offset + i, s.charCodeAt(i));
       };
       writeStr(0, 'RIFF');
-      view.setUint32(4, 36 + len, true);
+      view.setUint32(4, 36 + pcmBytes.length, true);
       writeStr(8, 'WAVE');
       writeStr(12, 'fmt ');
       view.setUint32(16, 16, true);
@@ -2284,247 +1853,240 @@
       view.setUint16(32, 2, true);
       view.setUint16(34, 16, true);
       writeStr(36, 'data');
-      view.setUint32(40, len, true);
-      for (let i = 0; i < len; i++) view.setUint8(44 + i, binStr.charCodeAt(i));
+      view.setUint32(40, pcmBytes.length, true);
+      new Uint8Array(buffer, 44).set(pcmBytes);
       return URL.createObjectURL(new Blob([buffer], { type: 'audio/wav' }));
     }
 
     function stopTTS() {
       pendingTtsNext = null;
+      isTtsLoading = false;
+      activeTtsKey = null;
       if (activeAudioEl) {
-        try { activeAudioEl.pause(); activeAudioEl.currentTime = 0; } catch (e) {}
+        try {
+          activeAudioEl.pause();
+          activeAudioEl.currentTime = 0;
+        } catch (e) {}
         activeAudioEl = null;
       }
       if (window.speechSynthesis) {
         try { window.speechSynthesis.cancel(); } catch (e) {}
       }
-      activeTtsKey = null;
-      isTtsLoading = false;
-      renderInterrogation();
-      renderDocViewer();
     }
 
-    function queueOrSpeakText(text, voiceName, styleCue, ttsKey) {
-      if (activeAudioEl || isTtsLoading) {
-        pendingTtsNext = { text, voiceName, styleCue, ttsKey };
-      } else {
-        speakText(text, voiceName, styleCue, ttsKey);
-      }
-    }
-
-    function speakWithWebSpeechFallback(text, ttsKey) {
+    function speakWithBrowserFallback(text, voiceName, onEnded) {
       if (!window.speechSynthesis) {
-        stopTTS();
+        if (typeof onEnded === 'function') onEnded();
         return;
       }
       try {
         window.speechSynthesis.cancel();
         const utter = new SpeechSynthesisUtterance(text);
         utter.lang = 'pl-PL';
+        const isFemale = VOICE_CATALOG.female.some((v) => v.id === voiceName);
+        utter.pitch = isFemale ? 1.15 : 0.92;
         utter.rate = 1.02;
+        const voices = window.speechSynthesis.getVoices() || [];
+        const plVoice = voices.find((v) => v.lang && v.lang.toLowerCase().startsWith('pl'));
+        if (plVoice) utter.voice = plVoice;
         utter.onend = () => {
-          if (activeTtsKey === ttsKey) {
-            activeTtsKey = null;
-            isTtsLoading = false;
-            renderInterrogation();
-            renderDocViewer();
-            if (pendingTtsNext) {
-              const next = pendingTtsNext;
-              pendingTtsNext = null;
-              speakText(next.text, next.voiceName, next.styleCue, next.ttsKey);
-            }
-          }
+          activeTtsKey = null;
+          if (typeof onEnded === 'function') onEnded();
         };
-        utter.onerror = () => stopTTS();
-        isTtsLoading = false;
-        renderInterrogation();
-        renderDocViewer();
+        utter.onerror = () => {
+          activeTtsKey = null;
+          if (typeof onEnded === 'function') onEnded();
+        };
         window.speechSynthesis.speak(utter);
       } catch (e) {
-        stopTTS();
+        if (typeof onEnded === 'function') onEnded();
       }
     }
 
-    async function speakText(text, voiceName, styleCue, ttsKey) {
-      const cleanText = String(text || '').replace(/\s+/g, ' ').trim().slice(0, 650);
-      if (!cleanText) return;
+    async function playTTS(text, voiceName = 'Charon', voiceStyle = '', cacheKey = null, onEnded = null) {
+      const cleanText = String(text || '').replace(/⚡/g, '').trim();
+      if (!cleanText) {
+        if (typeof onEnded === 'function') onEnded();
+        return;
+      }
+      stopTTS();
+      const key = cacheKey || `${voiceName}:${cleanText.slice(0, 80)}`;
+      activeTtsKey = key;
 
-      if (activeTtsKey === ttsKey && (activeAudioEl || isTtsLoading)) {
-        stopTTS();
+      if (ttsAudioCache.has(key)) {
+        const url = ttsAudioCache.get(key);
+        const audio = new Audio(url);
+        activeAudioEl = audio;
+        audio.onended = () => {
+          activeAudioEl = null;
+          activeTtsKey = null;
+          if (typeof onEnded === 'function') onEnded();
+        };
+        audio.onerror = () => {
+          activeAudioEl = null;
+          activeTtsKey = null;
+          if (typeof onEnded === 'function') onEnded();
+        };
+        audio.play().catch(() => {
+          speakWithBrowserFallback(cleanText, voiceName, onEnded);
+        });
         return;
       }
 
-      stopTTS();
-      activeTtsKey = ttsKey;
+      const apiKey = getEffectiveGeminiKey();
+      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-tts:generateContent?key=${encodeURIComponent(apiKey)}`;
+      const promptText = voiceStyle
+        ? `Powiedz po polsku ${voiceStyle}: ${cleanText}`
+        : `Powiedz po polsku naturalnym głosem: ${cleanText}`;
+
+      if (!apiKey) {
+        speakWithBrowserFallback(cleanText, voiceName, onEnded);
+        return;
+      }
+
       isTtsLoading = true;
-      renderInterrogation();
-      renderDocViewer();
-
-      const cacheKey = `${voiceName}:${cleanText}`;
       try {
-        let audioUrl = ttsAudioCache.get(cacheKey);
-        if (!audioUrl) {
-          const apiKey = customGeminiApiKey || '';
-          const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-tts:generateContent?key=${encodeURIComponent(apiKey)}`;
-          const prompt = styleCue
-            ? `Przeczytaj poniższą wypowiedź po polsku (${styleCue}):\n${cleanText}`
-            : cleanText;
-
-          const res = await fetch(url, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              contents: [{ parts: [{ text: prompt }] }],
-              generationConfig: {
-                responseModalities: ['AUDIO'],
-                speechConfig: {
-                  voiceConfig: {
-                    prebuiltVoiceConfig: { voiceName: voiceName || 'Charon' }
-                  }
+        const resp = await fetch(endpoint, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            contents: [{ parts: [{ text: promptText }] }],
+            generationConfig: {
+              responseModalities: ['AUDIO'],
+              speechConfig: {
+                voiceConfig: {
+                  prebuiltVoiceConfig: { voiceName }
                 }
               }
-            })
-          });
-
-          if (!res.ok) throw new Error('TTS API HTTP ' + res.status);
-          const data = await res.json();
-          const inlineData = data?.candidates?.[0]?.content?.parts?.[0]?.inlineData;
-          if (!inlineData?.data) throw new Error('Brak strumienia audio');
-
-          let sampleRate = 24000;
-          const rateMatch = (inlineData.mimeType || '').match(/rate=(\d+)/);
-          if (rateMatch) sampleRate = parseInt(rateMatch[1], 10);
-          audioUrl = pcmToWavBlobUrl(inlineData.data, sampleRate);
-          ttsAudioCache.set(cacheKey, audioUrl);
-        }
-
-        if (activeTtsKey !== ttsKey) return;
-        isTtsLoading = false;
-        const audio = new Audio(audioUrl);
-        activeAudioEl = audio;
-        renderInterrogation();
-        renderDocViewer();
-
-        audio.onended = () => {
-          if (activeTtsKey === ttsKey) {
-            activeAudioEl = null;
-            activeTtsKey = null;
-            renderInterrogation();
-            renderDocViewer();
-            if (pendingTtsNext) {
-              const next = pendingTtsNext;
-              pendingTtsNext = null;
-              speakText(next.text, next.voiceName, next.styleCue, next.ttsKey);
             }
-          }
+          })
+        });
+        if (!resp.ok) throw new Error(`TTS HTTP ${resp.status}`);
+        const data = await resp.json();
+        const inlineData = data?.candidates?.[0]?.content?.parts?.[0]?.inlineData;
+        if (!inlineData || !inlineData.data) throw new Error('Brak audio w odpowiedzi TTS');
+        const wavUrl = pcmBase64ToWavUrl(inlineData.data, 24000);
+        ttsAudioCache.set(key, wavUrl);
+        if (activeTtsKey !== key) return;
+        const audio = new Audio(wavUrl);
+        activeAudioEl = audio;
+        audio.onended = () => {
+          activeAudioEl = null;
+          activeTtsKey = null;
+          if (typeof onEnded === 'function') onEnded();
         };
-        audio.onerror = () => stopTTS();
+        audio.onerror = () => {
+          activeAudioEl = null;
+          activeTtsKey = null;
+          if (typeof onEnded === 'function') onEnded();
+        };
         await audio.play();
-      } catch (err) {
-        if (activeTtsKey === ttsKey) {
-          speakWithWebSpeechFallback(cleanText, ttsKey);
+      } catch (e) {
+        if (activeTtsKey === key) {
+          speakWithBrowserFallback(cleanText, voiceName, onEnded);
         }
-      }
-    }
-
-    function updateGlobalAutoSpeakBtn() {
-      const btn = document.getElementById('btn-autospeak-global');
-      const lbl = document.getElementById('global-autospeak-label');
-      if (!btn || !lbl) return;
-      if (voiceConfigState.autoSpeak) {
-        lbl.textContent = '🔊 Głosy: WŁ';
-        btn.className = 'px-2.5 py-1.5 rounded-md bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/40 text-emerald-300 text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer';
-      } else {
-        lbl.textContent = '🔇 Głosy: WYŁ';
-        btn.className = 'px-2.5 py-1.5 rounded-md bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-400 text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer';
+      } finally {
+        isTtsLoading = false;
       }
     }
 
     function toggleAutoSpeak() {
       voiceConfigState.autoSpeak = !voiceConfigState.autoSpeak;
       if (!voiceConfigState.autoSpeak) stopTTS();
-      updateGlobalAutoSpeakBtn();
-      renderInterrogation();
-      showToast(voiceConfigState.autoSpeak ? 'Automatyczne odtwarzanie głosów AI włączone.' : 'Automatyczne odtwarzanie głosów AI wyłączone.', 'emerald');
+      try {
+        localStorage.setItem('archiwum_autospeak', voiceConfigState.autoSpeak ? '1' : '0');
+      } catch (e) {}
+      updateAutoSpeakButton();
+      showToast(
+        voiceConfigState.autoSpeak
+          ? 'Automatyczne odtwarzanie głosów w przesłuchaniach: WŁĄCZONE'
+          : 'Automatyczne odtwarzanie głosów: WYŁĄCZONE',
+        'sky'
+      );
     }
 
-    function speakCurrentDoc() {
-      const curCase = getCase();
-      const st = getState();
-      const d = curCase.documents[st.selectedDocId];
-      if (!d) return;
-      const tmp = document.createElement('div');
-      tmp.innerHTML = d.content;
-      const plain = `${d.title}. ${tmp.textContent || ''}`;
-      speakText(plain, voiceConfigState.detectiveVoice, 'rzeczowym głosem detektywa analizującego akta', `doc:${d.id}`);
-    }
-
-    function speakGreeting(suspectId) {
-      const s = getCase().suspects[suspectId];
-      if (!s) return;
-      speakText(s.greeting, getSuspectVoice(s), s.voiceStyle, `greet:${s.id}`);
-    }
-
-    function speakChatMsg(suspectId, msgIdx) {
-      const s = getCase().suspects[suspectId];
-      const msg = (getState().interrogations[suspectId] || [])[msgIdx];
-      if (!s || !msg) return;
-      if (msg.role === 'user') {
-        speakText(msg.text, voiceConfigState.detectiveVoice, 'stanowczym głosem detektywa', `msg:${suspectId}:${msgIdx}`);
+    function updateAutoSpeakButton() {
+      const btn = document.getElementById('btn-autospeak-global');
+      const label = document.getElementById('global-autospeak-label');
+      if (!btn || !label) return;
+      if (voiceConfigState.autoSpeak) {
+        label.textContent = '🔊 Głosy: WŁ';
+        btn.className = 'px-2.5 py-1.5 rounded-md bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/40 text-emerald-300 text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer';
       } else {
-        speakText(msg.text, getSuspectVoice(s), s.voiceStyle, `msg:${suspectId}:${msgIdx}`);
+        label.textContent = '🔇 Głosy: WYŁ';
+        btn.className = 'px-2.5 py-1.5 rounded-md bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-400 text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer';
+      }
+    }
+
+    function speakDocText(docId) {
+      const c = getCase();
+      const d = c.documents[docId];
+      if (!d) return;
+      const text = `${d.title}. ${stripHtmlToText(d.content)}`;
+      playTTS(text.slice(0, 1200), voiceConfigState.detectiveVoice, 'rzeczowym głosem śledczego czytającego akta', `doc:${activeCaseId}:${docId}`);
+    }
+
+    function speakMessage(suspectId, msgIdx) {
+      const c = getCase();
+      const st = getState();
+      const suspect = c.suspects[suspectId];
+      const msgs = st.interrogations[suspectId] || [];
+      const m = msgs[msgIdx];
+      if (!m) return;
+      if (m.role === 'user') {
+        playTTS(m.text, voiceConfigState.detectiveVoice, 'stanowczym głosem śledczego', `msg:${activeCaseId}:${suspectId}:${msgIdx}`);
+      } else if (suspect) {
+        const v = getSuspectVoice(suspect);
+        playTTS(m.text, v, suspect.voiceStyle || '', `msg:${activeCaseId}:${suspectId}:${msgIdx}`);
       }
     }
 
     // =========================================================================
-    // 8. RENDEROWANIE I LOGIKA ZAKŁADEK
+    // 8. NAWIGACJA, STATYSTYKI I PRZEŁĄCZANIE SPRAW
     // =========================================================================
     function renderCaseSelector() {
       const sel = document.getElementById('case-selector');
       if (!sel) return;
-      sel.innerHTML = Object.values(casesMap).map((c) => `
-        <option value="${escapeHtml(c.id)}" ${c.id === activeCaseId ? 'selected' : ''}>${escapeHtml(c.title)}</option>
-      `).join('');
+      const entries = Object.values(casesMap);
+      sel.innerHTML = entries
+        .map((c) => `<option value="${escapeHtml(c.id)}" ${c.id === activeCaseId ? 'selected' : ''}>${escapeHtml(c.title)}</option>`)
+        .join('');
     }
 
-    async function switchCase(caseId) {
-      if (!casesMap[caseId]) return;
+    async function switchCase(newCaseId) {
+      if (!casesMap[newCaseId]) return;
       stopTTS();
-      activeCaseId = caseId;
-      await loadUserProgressFromCloud(caseId);
-      const notesEl = document.getElementById('investigator-notes');
-      if (notesEl) notesEl.value = getState().notes || '';
-      const resBox = document.getElementById('indictment-result');
-      if (resBox) resBox.classList.add('hidden');
-      renderCaseSelector();
+      activeCaseId = newCaseId;
+      await loadUserProgressFromCloud(newCaseId);
       renderAll();
-      switchTab(getState().activeTab || 'docs');
+      showToast(`Załadowano: ${getCase().title}`, 'amber');
     }
 
     function switchTab(tabName) {
-      const prevTab = getState().activeTab;
-      if (prevTab !== tabName) stopTTS();
-      getState().activeTab = tabName;
+      const st = getState();
+      if (tabName !== 'interrogation') stopTTS();
+      st.activeTab = tabName;
       saveState();
 
-      document.querySelectorAll('.tab-panel').forEach((panel) => panel.classList.add('hidden'));
+      document.querySelectorAll('.tab-panel').forEach((panel) => {
+        panel.classList.add('hidden');
+      });
       const target = document.getElementById(`tab-${tabName}`);
       if (target) target.classList.remove('hidden');
 
       document.querySelectorAll('.nav-btn').forEach((btn) => {
-        const isActive = btn.getAttribute('data-tab') === tabName;
+        const isActive = btn.dataset.tab === tabName;
         btn.className = isActive
-          ? 'nav-btn px-3.5 py-2 rounded-lg text-xs sm:text-sm font-semibold whitespace-nowrap flex items-center gap-2 transition cursor-pointer bg-amber-500 text-slate-950 shadow-md shadow-amber-950/30'
+          ? 'nav-btn px-3.5 py-2 rounded-lg text-xs sm:text-sm font-semibold whitespace-nowrap flex items-center gap-2 transition cursor-pointer bg-amber-500 text-slate-950'
           : 'nav-btn px-3.5 py-2 rounded-lg text-xs sm:text-sm font-semibold whitespace-nowrap flex items-center gap-2 transition cursor-pointer bg-slate-900/90 text-slate-300 hover:bg-slate-800 border border-slate-800';
       });
 
-      if (tabName === 'interrogation') {
-        renderInterrogation();
-        autoSpeakCurrentSuspectGreeting();
-      }
-      if (tabName === 'timeline') renderTimeline();
+      if (tabName === 'docs') renderDocs();
+      if (tabName === 'database') renderDatabase();
+      if (tabName === 'interrogation') renderInterrogation(true);
       if (tabName === 'detector') renderDetector();
-      if (tabName === 'indictment') renderIndictmentForm();
+      if (tabName === 'timeline') renderTimeline();
+      if (tabName === 'indictment') renderIndictment();
       if (tabName === 'ranking') renderRanking();
     }
 
@@ -2534,158 +2096,158 @@
       const totalDocs = Object.keys(c.documents || {}).length;
       const totalBt = (c.contradictions?.pairs || []).length;
       const statDocs = document.getElementById('stat-docs');
-      const docsLabel = document.getElementById('docs-count-label');
       const statBt = document.getElementById('stat-breakthroughs');
+      const docsCountLabel = document.getElementById('docs-count-label');
       const badge = document.getElementById('badge-new-docs');
 
       if (statDocs) statDocs.textContent = `${st.unlockedDocs.length}/${totalDocs}`;
-      if (docsLabel) docsLabel.textContent = `${st.unlockedDocs.length} / ${totalDocs}`;
       if (statBt) statBt.textContent = `${st.breakthroughIds.length}/${totalBt}`;
+      if (docsCountLabel) docsCountLabel.textContent = `${st.unlockedDocs.length} / ${totalDocs}`;
+
       if (badge) {
         if (st.unreadDocs.length > 0) {
-          badge.textContent = st.unreadDocs.length;
+          badge.textContent = String(st.unreadDocs.length);
           badge.classList.remove('hidden');
         } else {
           badge.classList.add('hidden');
         }
       }
+      updateTimerDisplay();
     }
 
-    function updateTimerUI() {
-      const sec = getState().elapsedSeconds || 0;
-      const mm = String(Math.floor(sec / 60)).padStart(2, '0');
-      const ss = String(sec % 60).padStart(2, '0');
-      const str = `${mm}:${ss}`;
-      const d = document.getElementById('timer-desktop');
-      const m = document.getElementById('timer-mobile');
-      if (d) d.textContent = str;
-      if (m) m.textContent = str;
+    function updateTimerDisplay() {
+      const st = getState();
+      const formatted = formatTime(st.elapsedSeconds || 0);
+      const td = document.getElementById('timer-desktop');
+      const tm = document.getElementById('timer-mobile');
+      if (td) td.textContent = formatted;
+      if (tm) tm.textContent = formatted;
     }
 
-    // --- ZAKŁADKA 1: AKTA ---
-    function renderDocList() {
-      const list = document.getElementById('doc-list');
-      if (!list) return;
+    function startTimer() {
+      if (timerInterval) clearInterval(timerInterval);
+      timerInterval = setInterval(() => {
+        if (!hasEnteredGame) return;
+        const st = getState();
+        if (!st.solved) {
+          st.elapsedSeconds = (st.elapsedSeconds || 0) + 1;
+          updateTimerDisplay();
+          if (st.elapsedSeconds % 15 === 0) saveState();
+        }
+      }, 1000);
+    }
+
+    // =========================================================================
+    // 9. ZAKŁADKA 1: AKTA SPRAWY
+    // =========================================================================
+    function renderDocs() {
       const c = getCase();
       const st = getState();
-      list.innerHTML = st.unlockedDocs.map((id) => {
-        const d = c.documents[id];
-        if (!d) return '';
-        const isSel = st.selectedDocId === id;
-        const isUnread = st.unreadDocs.includes(id);
-        return `
-          <button type="button" onclick="openDoc('${id}')" class="w-full text-left p-3 rounded-xl border transition cursor-pointer ${
-            isSel
-              ? 'bg-amber-500/15 border-amber-500/60 shadow-sm'
-              : 'bg-[#0b0f17] border-slate-800 hover:border-slate-700'
-          }">
-            <div class="flex items-center justify-between gap-2 mb-1">
-              <span class="text-[10px] font-mono-tech font-bold text-amber-400">${escapeHtml(d.code)} // ${escapeHtml(d.category)}</span>
-              ${isUnread ? '<span class="px-1.5 py-0.5 rounded bg-red-600 text-white text-[9px] font-mono-tech font-bold">NOWE</span>' : ''}
-            </div>
-            <div class="text-xs sm:text-sm font-bold text-slate-100 leading-snug">${escapeHtml(d.title)}</div>
-            <div class="text-[11px] text-slate-400 mt-1 line-clamp-2">${escapeHtml(d.summary)}</div>
-          </button>
-        `;
-      }).join('');
-    }
+      const listEl = document.getElementById('doc-list');
+      const viewerEl = document.getElementById('doc-viewer');
+      if (!listEl || !viewerEl) return;
 
-    function renderDocViewer() {
-      const viewer = document.getElementById('doc-viewer');
-      if (!viewer) return;
-      const c = getCase();
-      const st = getState();
-      const d = c.documents[st.selectedDocId];
-      if (!d) {
-        viewer.innerHTML = '<div class="text-slate-500 text-sm">Wybierz dokument z listy po lewej stronie.</div>';
+      if (!st.selectedDocId || !st.unlockedDocs.includes(st.selectedDocId)) {
+        st.selectedDocId = st.unlockedDocs[0] || null;
+      }
+
+      listEl.innerHTML = st.unlockedDocs
+        .map((docId) => {
+          const d = c.documents[docId];
+          if (!d) return '';
+          const isSelected = st.selectedDocId === docId;
+          const isUnread = st.unreadDocs.includes(docId);
+          return `
+            <button type="button" onclick="openDoc('${escapeHtml(docId)}')" class="w-full text-left p-3 rounded-xl border transition cursor-pointer ${
+              isSelected
+                ? 'bg-amber-500/15 border-amber-500/60 shadow-md'
+                : 'bg-[#0b0f17] border-slate-800 hover:border-slate-700'
+            }">
+              <div class="flex items-center justify-between gap-2 mb-1">
+                <span class="text-[10px] font-mono-tech font-bold text-amber-400">${escapeHtml(d.code)} // ${escapeHtml(d.category)}</span>
+                ${isUnread ? '<span class="px-1.5 py-0.5 rounded bg-red-600 text-white text-[9px] font-mono-tech font-bold">NOWE</span>' : ''}
+              </div>
+              <div class="text-xs sm:text-sm font-bold text-slate-100 leading-snug">${escapeHtml(d.title)}</div>
+              <div class="text-[11px] text-slate-400 mt-1 line-clamp-2">${escapeHtml(d.summary || '')}</div>
+            </button>
+          `;
+        })
+        .join('');
+
+      const activeDoc = c.documents[st.selectedDocId];
+      if (!activeDoc) {
+        viewerEl.innerHTML = '<div class="text-sm text-slate-500">Wybierz dokument z listy po lewej stronie.</div>';
         return;
       }
-      const ttsKey = `doc:${d.id}`;
-      const isPlaying = activeTtsKey === ttsKey;
-      viewer.innerHTML = `
-        <div class="flex flex-wrap items-start justify-between gap-3 border-b border-slate-800 pb-4 mb-5">
-          <div>
-            <div class="text-xs font-mono-tech text-amber-400 uppercase tracking-wider">${escapeHtml(d.code)} // ${escapeHtml(d.category)}</div>
-            <h2 class="text-xl sm:text-2xl font-bold text-white mt-1">${escapeHtml(d.title)}</h2>
-            <div class="text-xs font-mono-tech text-slate-400 mt-1">${escapeHtml(d.date)}</div>
+
+      viewerEl.innerHTML = `
+        <div class="space-y-5 animate-fade-in">
+          <div class="flex flex-wrap items-start justify-between gap-3 border-b border-slate-800 pb-4">
+            <div>
+              <div class="flex items-center gap-2">
+                <span class="px-2 py-0.5 rounded bg-amber-500/15 border border-amber-500/40 text-amber-300 text-[11px] font-mono-tech font-bold">${escapeHtml(activeDoc.code)}</span>
+                <span class="text-xs font-mono-tech text-slate-400 uppercase">${escapeHtml(activeDoc.category)}</span>
+              </div>
+              <h2 class="text-lg sm:text-xl font-bold text-white mt-2">${escapeHtml(activeDoc.title)}</h2>
+              <div class="text-xs font-mono-tech text-slate-500 mt-1">Data / źródło: ${escapeHtml(activeDoc.date || 'Brak danych')}</div>
+            </div>
+            <button type="button" onclick="speakDocText('${escapeHtml(activeDoc.id)}')" class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-semibold text-sky-300 flex items-center gap-1.5 cursor-pointer transition">
+              🔊 Odsłuchaj (Detektyw)
+            </button>
           </div>
-          <button type="button" onclick="speakCurrentDoc()" class="px-3 py-1.5 rounded-lg border text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition ${
-            isPlaying
-              ? 'bg-red-950/70 border-red-500/60 text-red-200'
-              : 'bg-slate-900 hover:bg-amber-500/15 border-slate-700 hover:border-amber-500/50 text-amber-300'
-          }">
-            ${isPlaying ? '⏹ Zatrzymaj lektora' : '🔊 Odsłuchaj (Detektyw)'}
-          </button>
+          <div class="text-sm leading-relaxed text-slate-200">${activeDoc.content}</div>
         </div>
-        <div class="text-sm sm:text-[15px] text-slate-200 leading-relaxed">${d.content}</div>
       `;
     }
 
     function openDoc(docId) {
       const st = getState();
-      if (!st.unlockedDocs.includes(docId)) return;
       st.selectedDocId = docId;
       st.unreadDocs = st.unreadDocs.filter((id) => id !== docId);
       saveState();
       updateHeaderStats();
-      renderDocList();
-      renderDocViewer();
+      renderDocs();
     }
 
-    function unlockDocument(docId) {
+    // =========================================================================
+    // 10. ZAKŁADKA 2: BAZA POLICYJNA
+    // =========================================================================
+    function renderDatabase() {
       const c = getCase();
       const st = getState();
-      if (!docId || !c.documents[docId]) return false;
-      if (st.unlockedDocs.includes(docId)) return false;
-      st.unlockedDocs.push(docId);
-      st.unreadDocs.push(docId);
-      saveState();
-      updateHeaderStats();
-      renderDocList();
-      showToast(`Odblokowano nowy dokument: ${c.documents[docId].code} – ${c.documents[docId].title}`, 'emerald');
-      return true;
-    }
+      const totalRecords = (c.database || []).length;
+      const countEl = document.getElementById('db-found-count');
+      if (countEl) countEl.textContent = `${st.dbFoundIds.length}/${totalRecords}`;
 
-    // --- ZAKŁADKA 2: BAZA POLICYJNA ---
-    function normalizeQuery(str) {
-      return String(str || '')
-        .toLowerCase()
-        .normalize('NFD')
-        .replace(/[\u0300-\u036f]/g, '')
-        .replace(/[^a-z0-9]/g, '');
-    }
-
-    function setDbFilter(filter) {
-      getState().dbFilter = filter;
       document.querySelectorAll('.db-filter-btn').forEach((btn) => {
-        const active = btn.getAttribute('data-filter') === filter;
+        const active = btn.dataset.filter === st.dbFilter;
         btn.className = active
           ? 'db-filter-btn px-3 py-1 rounded-md text-xs font-mono-tech transition cursor-pointer bg-amber-500/20 border border-amber-500/60 text-amber-300 font-bold'
           : 'db-filter-btn px-3 py-1 rounded-md text-xs font-mono-tech transition cursor-pointer bg-slate-900 border border-slate-800 text-slate-400 hover:text-slate-200';
       });
-    }
 
-    function renderDatabaseMeta() {
-      const c = getCase();
-      const st = getState();
-      const countEl = document.getElementById('db-found-count');
-      if (countEl) countEl.textContent = `${st.dbFoundIds.length}/${(c.database || []).length}`;
       const histEl = document.getElementById('db-history');
       if (histEl) {
-        if (st.dbHistory.length === 0) {
-          histEl.innerHTML = '<span class="text-xs text-slate-600">Brak zapytań w tej sesji.</span>';
+        if (!st.dbHistory.length) {
+          histEl.innerHTML = '<span class="text-xs text-slate-600">Brak wcześniejszych zapytań.</span>';
         } else {
-          histEl.innerHTML = st.dbHistory.map((q, idx) => `
-            <button type="button" onclick="searchFromHistory(${idx})" class="px-2.5 py-1 rounded-md bg-slate-900 hover:bg-slate-800 border border-slate-800 text-xs font-mono-tech text-slate-300 cursor-pointer">
-              ${escapeHtml(q)}
-            </button>
-          `).join('');
+          histEl.innerHTML = st.dbHistory
+            .map((q, idx) => `<button type="button" onclick="searchFromHistory(${idx})" class="px-2.5 py-1 rounded-md bg-slate-900 hover:bg-slate-800 border border-slate-800 text-xs font-mono-tech text-slate-300 cursor-pointer transition">${escapeHtml(q)}</button>`)
+            .join('');
         }
       }
     }
 
+    function setDbFilter(filter) {
+      const st = getState();
+      st.dbFilter = filter;
+      saveState();
+      renderDatabase();
+    }
+
     function searchFromHistory(idx) {
-      const q = getState().dbHistory[idx];
+      const st = getState();
+      const q = st.dbHistory[idx];
       if (!q) return;
       const inp = document.getElementById('db-search-input');
       if (inp) inp.value = q;
@@ -2700,448 +2262,470 @@
       executeDatabaseSearch(raw);
     }
 
-    function executeDatabaseSearch(raw) {
+    function executeDatabaseSearch(rawQuery) {
       const c = getCase();
       const st = getState();
-      const norm = normalizeQuery(raw);
-      if (!st.dbHistory.includes(raw)) {
-        st.dbHistory.unshift(raw);
-        if (st.dbHistory.length > 10) st.dbHistory.pop();
+      const norm = normalizeQuery(rawQuery);
+      const resArea = document.getElementById('db-result-area');
+      if (!norm || !resArea) return;
+
+      if (!st.dbHistory.includes(rawQuery)) {
+        st.dbHistory.unshift(rawQuery);
+        if (st.dbHistory.length > 12) st.dbHistory.pop();
       }
 
       const matches = (c.database || []).filter((entry) => {
-        if (st.dbFilter !== 'ALL' && entry.module !== st.dbFilter) return false;
+        const modOk = st.dbFilter === 'ALL' || entry.module === st.dbFilter;
+        if (!modOk) return false;
         return (entry.keywords || []).some((kw) => {
           const nkw = normalizeQuery(kw);
-          return nkw && (norm.includes(nkw) || nkw.includes(norm));
+          return nkw && (norm === nkw || norm.includes(nkw) || nkw.includes(norm));
         });
       });
 
-      const area = document.getElementById('db-result-area');
-      if (matches.length === 0) {
-        area.innerHTML = `
-          <div class="bg-red-950/20 border border-red-500/30 rounded-xl p-5 text-center space-y-1">
-            <div class="text-xs font-mono-tech text-red-400 uppercase">BRAK REKORDÓW DLA ZAPYTANIA: ${escapeHtml(raw)}</div>
-            <p class="text-xs text-slate-400">Sprawdź pisownię, przełącz filtr na „WSZYSTKIE” lub poszukaj innego tropu w aktach sprawy.</p>
+      if (!matches.length) {
+        saveState();
+        renderDatabase();
+        resArea.innerHTML = `
+          <div class="bg-red-950/20 border border-red-500/40 rounded-xl p-5 text-sm text-red-300 animate-fade-in">
+            <div class="font-mono-tech text-xs text-red-400 uppercase mb-1">BRAK WYNIKÓW W REJESTRZE</div>
+            Zapytanie <strong>„${escapeHtml(rawQuery)}”</strong> nie pasuje do żadnego rekordu${st.dbFilter !== 'ALL' ? ` w module ${escapeHtml(st.dbFilter)}` : ''}. Sprawdź dokładny numer lub przełącz filtr na WSZYSTKIE.
           </div>
         `;
-      } else {
-        matches.forEach((m) => {
-          if (!st.dbFoundIds.includes(m.id)) st.dbFoundIds.push(m.id);
-          if (m.unlocksDoc) unlockDocument(m.unlocksDoc);
-        });
-        area.innerHTML = matches.map((m) => `
-          <div class="bg-emerald-950/20 border border-emerald-500/40 rounded-xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-2">
-            <div>
-              <div class="text-[10px] font-mono-tech text-emerald-400 uppercase">ZNALEZIONO REKORD // MODUŁ ${escapeHtml(m.module)}</div>
-              <div class="text-sm sm:text-base font-bold text-white mt-0.5">${escapeHtml(m.title)}</div>
-              <p class="text-xs sm:text-sm text-slate-300 mt-1">${escapeHtml(m.summary)}</p>
-            </div>
-            ${m.unlocksDoc ? `<button type="button" onclick="openDocFromDb('${m.unlocksDoc}')" class="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold whitespace-nowrap cursor-pointer">Otwórz w aktach →</button>` : ''}
-          </div>
-        `).join('');
+        return;
       }
+
+      let newlyUnlocked = false;
+      matches.forEach((m) => {
+        if (!st.dbFoundIds.includes(m.id)) st.dbFoundIds.push(m.id);
+        if (m.unlocksDoc && unlockDocument(m.unlocksDoc)) {
+          newlyUnlocked = true;
+        }
+      });
       saveState();
-      renderDatabaseMeta();
+      updateHeaderStats();
+      renderDatabase();
+
+      resArea.innerHTML = matches
+        .map((m) => {
+          const unlockedDoc = m.unlocksDoc ? c.documents[m.unlocksDoc] : null;
+          return `
+            <div class="bg-emerald-950/20 border border-emerald-500/40 rounded-xl p-5 space-y-2.5 animate-fade-in mb-3">
+              <div class="flex items-center justify-between gap-2">
+                <span class="px-2 py-0.5 rounded bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 text-[10px] font-mono-tech font-bold">TRAFIENIE // ${escapeHtml(m.module)}</span>
+                ${unlockedDoc ? `<button type="button" onclick="openDoc('${escapeHtml(unlockedDoc.id)}'); switchTab('docs');" class="px-3 py-1 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-bold cursor-pointer transition">Otwórz ${escapeHtml(unlockedDoc.code)} →</button>` : ''}
+              </div>
+              <div class="text-base font-bold text-white">${escapeHtml(m.title)}</div>
+              <div class="text-xs sm:text-sm text-slate-300">${escapeHtml(m.summary)}</div>
+            </div>
+          `;
+        })
+        .join('');
+
+      if (newlyUnlocked) renderDocs();
     }
 
-    function openDocFromDb(docId) {
-      switchTab('docs');
-      openDoc(docId);
-    }
-
-    // --- ZAKŁADKA 3: PRZESŁUCHANIA AI ---
-    function isSuspectUnlocked(s) {
-      if (!s) return false;
-      if (!s.requiresDoc) return true;
-      return getState().unlockedDocs.includes(s.requiresDoc);
-    }
-
-    function renderInterrogation() {
+    // =========================================================================
+    // 11. ZAKŁADKA 3: PRZESŁUCHANIA AI
+    // =========================================================================
+    function renderInterrogation(triggerGreeting = false) {
+      const c = getCase();
+      const st = getState();
       const listEl = document.getElementById('suspect-list');
       const headerEl = document.getElementById('interrogation-header');
       const chatEl = document.getElementById('interrogation-chat');
       const suggEl = document.getElementById('interrogation-suggestions');
       const attachEl = document.getElementById('interrogation-attach');
-      if (!listEl || !headerEl || !chatEl) return;
+      if (!listEl || !headerEl || !chatEl || !suggEl || !attachEl) return;
 
-      const c = getCase();
-      const st = getState();
       const suspectsArr = Object.values(c.suspects || {});
+      const unlockedSuspects = suspectsArr.filter((s) => !s.requiresDoc || st.unlockedDocs.includes(s.requiresDoc));
 
-      if (!st.selectedSuspectId || !c.suspects[st.selectedSuspectId] || !isSuspectUnlocked(c.suspects[st.selectedSuspectId])) {
-        const firstAvailable = suspectsArr.find((s) => isSuspectUnlocked(s));
-        st.selectedSuspectId = firstAvailable ? firstAvailable.id : null;
+      if (!st.selectedSuspectId || !unlockedSuspects.some((s) => s.id === st.selectedSuspectId)) {
+        st.selectedSuspectId = unlockedSuspects[0]?.id || null;
       }
 
-      listEl.innerHTML = suspectsArr.map((s) => {
-        const unlocked = isSuspectUnlocked(s);
-        const isSel = st.selectedSuspectId === s.id;
-        const vName = getSuspectVoice(s);
-        return `
-          <button type="button" onclick="selectSuspect('${s.id}')" ${unlocked ? '' : 'disabled'} class="w-full text-left p-3 rounded-xl border transition ${
-            !unlocked
-              ? 'bg-slate-950/60 border-slate-800/70 opacity-50 cursor-not-allowed'
-              : isSel
-                ? 'bg-amber-500/15 border-amber-500/60 cursor-pointer'
-                : 'bg-[#0b0f17] border-slate-800 hover:border-slate-700 cursor-pointer'
-          }">
-            <div class="flex items-center gap-3">
-              <div class="w-9 h-9 rounded-full border flex items-center justify-center font-mono-tech font-bold text-xs shrink-0 ${s.avatarBg}">
-                ${unlocked ? escapeHtml(s.initials) : '🔒'}
+      listEl.innerHTML = suspectsArr
+        .map((s) => {
+          const isUnlocked = !s.requiresDoc || st.unlockedDocs.includes(s.requiresDoc);
+          const isActive = st.selectedSuspectId === s.id;
+          const voiceName = getSuspectVoice(s);
+          const reqDocCode = s.requiresDoc && c.documents[s.requiresDoc] ? c.documents[s.requiresDoc].code : 'wymagany dokument';
+          if (!isUnlocked) {
+            return `
+              <div class="p-3 rounded-xl border border-slate-800/80 bg-[#0b0f17]/60 opacity-60">
+                <div class="flex items-center gap-3">
+                  <div class="w-10 h-10 rounded-full bg-slate-800 border border-slate-700 flex items-center justify-center text-xs font-bold text-slate-500">🔒</div>
+                  <div class="min-w-0">
+                    <div class="text-xs sm:text-sm font-bold text-slate-400 truncate">${escapeHtml(s.name)}</div>
+                    <div class="text-[11px] text-slate-500">Odblokuj przez Bazę Policyjną (${escapeHtml(reqDocCode)})</div>
+                  </div>
+                </div>
               </div>
-              <div class="min-w-0 flex-1">
-                <div class="text-xs sm:text-sm font-bold text-slate-100 truncate">${escapeHtml(s.name)}</div>
-                <div class="text-[11px] text-slate-400 truncate">${unlocked ? escapeHtml(s.role) : 'Wymaga odnalezienia akt w Bazie Policyjnej'}</div>
-                ${unlocked ? `<div class="text-[10px] font-mono-tech text-sky-400/80 mt-0.5">🎙 Głos AI: ${escapeHtml(vName)}</div>` : ''}
+            `;
+          }
+          return `
+            <button type="button" onclick="selectSuspect('${escapeHtml(s.id)}')" class="w-full text-left p-3 rounded-xl border transition cursor-pointer ${
+              isActive ? 'bg-amber-500/15 border-amber-500/60' : 'bg-[#0b0f17] border-slate-800 hover:border-slate-700'
+            }">
+              <div class="flex items-center gap-3">
+                <div class="w-10 h-10 rounded-full border flex items-center justify-center text-xs font-bold shrink-0 ${s.avatarBg || 'bg-slate-800 border-slate-600 text-slate-200'}">${escapeHtml(s.initials || s.name.slice(0, 2).toUpperCase())}</div>
+                <div class="min-w-0 flex-1">
+                  <div class="text-xs sm:text-sm font-bold text-white truncate">${escapeHtml(s.name)}</div>
+                  <div class="text-[11px] text-slate-400 truncate">${escapeHtml(s.role || '')}</div>
+                  <div class="text-[10px] font-mono-tech text-sky-400/90 mt-0.5">🎙 ${escapeHtml(voiceName)}</div>
+                </div>
               </div>
-            </div>
-          </button>
-        `;
-      }).join('');
+            </button>
+          `;
+        })
+        .join('');
 
-      const suspect = st.selectedSuspectId ? c.suspects[st.selectedSuspectId] : null;
-      if (!suspect) {
-        headerEl.innerHTML = '<div class="text-sm text-slate-400">Brak dostępnych przesłuchiwanych w tej sprawie.</div>';
+      const currentSuspect = c.suspects[st.selectedSuspectId];
+      if (!currentSuspect) {
+        headerEl.innerHTML = '<div class="text-xs text-slate-500">Brak dostępnych świadków.</div>';
         chatEl.innerHTML = '';
+        suggEl.innerHTML = '';
         return;
       }
 
-      headerEl.innerHTML = `
-        <div class="flex items-center gap-3">
-          <div class="w-10 h-10 rounded-full border flex items-center justify-center font-mono-tech font-bold text-xs ${suspect.avatarBg}">${escapeHtml(suspect.initials)}</div>
-          <div>
-            <div class="text-sm font-bold text-white">${escapeHtml(suspect.name)}</div>
-            <div class="text-[11px] text-slate-400">${escapeHtml(suspect.role)} • Głos: <span class="text-sky-400 font-mono-tech">${escapeHtml(getSuspectVoice(suspect))}</span></div>
-          </div>
-        </div>
-        <div class="flex flex-wrap items-center gap-2">
-          <button type="button" onclick="toggleAutoSpeak()" class="px-2.5 py-1 rounded-md border text-[11px] font-mono-tech cursor-pointer transition ${
-            voiceConfigState.autoSpeak
-              ? 'bg-emerald-500/20 border-emerald-500/50 text-emerald-300'
-              : 'bg-slate-900 border-slate-700 text-slate-400'
-          }">
-            ${voiceConfigState.autoSpeak ? '🔊 Auto-głos: WŁ' : '🔇 Auto-głos: WYŁ'}
-          </button>
-          ${activeAudioEl || isTtsLoading ? `<button type="button" onclick="stopTTS()" class="px-2.5 py-1 rounded-md bg-red-950/70 hover:bg-red-900 border border-red-500/50 text-[11px] font-mono-tech text-red-200 cursor-pointer">⏹ Stop</button>` : ''}
-          <button type="button" onclick="clearSuspectChat()" class="px-2.5 py-1 rounded-md bg-slate-800 hover:bg-slate-700 border border-slate-700 text-[11px] font-mono-tech text-slate-300 cursor-pointer transition">
-            Wyczyść protokół
-          </button>
-        </div>
-      `;
-
-      const history = st.interrogations[suspect.id] || [];
-      const greetPlaying = activeTtsKey === `greet:${suspect.id}`;
-      let chatHtml = `
-        <div class="flex justify-start">
-          <div class="max-w-[85%] bg-[#0b0f17] border border-slate-800 rounded-2xl rounded-tl-sm p-3.5 text-sm text-slate-200 space-y-2">
-            <div class="flex items-center justify-between gap-3">
-              <span class="text-[10px] font-mono-tech text-amber-400 uppercase">${escapeHtml(suspect.name)}</span>
-              <button type="button" onclick="speakGreeting('${suspect.id}')" class="text-[10px] font-mono-tech px-2 py-0.5 rounded border cursor-pointer ${
-                greetPlaying ? 'bg-red-950/70 border-red-500/50 text-red-200' : 'bg-slate-900 border-slate-700 text-sky-300 hover:border-sky-500/50'
-              }">${greetPlaying ? '⏹ Stop' : '🔊 Odsłuchaj'}</button>
-            </div>
-            <p class="leading-relaxed">${escapeHtml(suspect.greeting)}</p>
-          </div>
-        </div>
-      `;
-
-      history.forEach((m, idx) => {
-        const key = `msg:${suspect.id}:${idx}`;
-        const playing = activeTtsKey === key;
-        if (m.role === 'user') {
-          chatHtml += `
-            <div class="flex justify-end">
-              <div class="max-w-[85%] bg-amber-500/15 border border-amber-500/40 rounded-2xl rounded-tr-sm p-3.5 text-sm text-amber-50 space-y-1.5">
-                <div class="flex items-center justify-between gap-3">
-                  <span class="text-[10px] font-mono-tech text-amber-400 uppercase">DETEKTYW (TY)</span>
-                  <button type="button" onclick="speakChatMsg('${suspect.id}', ${idx})" class="text-[10px] font-mono-tech px-2 py-0.5 rounded border cursor-pointer ${
-                    playing ? 'bg-red-950/70 border-red-500/50 text-red-200' : 'bg-slate-900/70 border-amber-500/30 text-amber-300'
-                  }">${playing ? '⏹ Stop' : '🔊 Odsłuchaj'}</button>
-                </div>
-                ${m.attachedDocCode ? `<div class="text-[11px] font-mono-tech text-amber-300">📎 Okazano dowód: ${escapeHtml(m.attachedDocCode)}</div>` : ''}
-                <p class="leading-relaxed">${escapeHtml(m.text)}</p>
-              </div>
-            </div>
-          `;
-        } else {
-          chatHtml += `
-            <div class="flex justify-start">
-              <div class="max-w-[85%] bg-[#0b0f17] border border-slate-800 rounded-2xl rounded-tl-sm p-3.5 text-sm text-slate-200 space-y-2">
-                <div class="flex items-center justify-between gap-3">
-                  <span class="text-[10px] font-mono-tech text-sky-400 uppercase">${escapeHtml(suspect.name)}</span>
-                  <button type="button" onclick="speakChatMsg('${suspect.id}', ${idx})" class="text-[10px] font-mono-tech px-2 py-0.5 rounded border cursor-pointer ${
-                    playing ? 'bg-red-950/70 border-red-500/50 text-red-200' : 'bg-slate-900 border-slate-700 text-sky-300 hover:border-sky-500/50'
-                  }">${playing ? '⏹ Stop' : '🔊 Odsłuchaj'}</button>
-                </div>
-                <p class="leading-relaxed">${escapeHtml(m.text)}</p>
-              </div>
-            </div>
-          `;
-        }
-      });
-
-      if (isInterrogating) {
-        chatHtml += `
-          <div class="flex justify-start">
-            <div class="bg-[#0b0f17] border border-slate-800 rounded-2xl px-4 py-2.5 text-xs font-mono-tech text-amber-400 animate-pulse">
-              ${escapeHtml(suspect.name)} zastanawia się nad odpowiedzią...
-            </div>
-          </div>
-        `;
+      if (!st.interrogations[currentSuspect.id] || !st.interrogations[currentSuspect.id].length) {
+        st.interrogations[currentSuspect.id] = [
+          { role: 'suspect', text: currentSuspect.greeting || 'Słucham, panie inspektorze.' }
+        ];
+        saveState();
       }
 
-      chatEl.innerHTML = chatHtml;
-      chatEl.scrollTop = chatEl.scrollHeight;
-
-      const availableSuggs = (suspect.suggestedQuestions || []).filter((q) => !q.requiresDoc || st.unlockedDocs.includes(q.requiresDoc));
-      suggEl.innerHTML = availableSuggs.map((q, idx) => `
-        <button type="button" onclick="askSuggestedQuestion(${idx})" ${isInterrogating ? 'disabled' : ''} class="px-2.5 py-1.5 rounded-lg text-xs border transition cursor-pointer disabled:opacity-50 ${
-          q.confront
-            ? 'bg-red-950/40 hover:bg-red-900/50 border-red-500/50 text-red-200'
-            : 'bg-slate-900 hover:bg-slate-800 border-slate-700 text-slate-300'
-        }">
-          ${escapeHtml(q.text)}
-        </button>
-      `).join('');
-
-      attachEl.innerHTML = `
-        <option value="">📎 Bez okazywania dowodu</option>
-        ${st.unlockedDocs.map((id) => {
-          const d = c.documents[id];
-          if (!d) return '';
-          return `<option value="${id}" ${st.attachedDocId === id ? 'selected' : ''}>📎 Okaż: ${escapeHtml(d.code)} – ${escapeHtml(d.title)}</option>`;
-        }).join('')}
+      const voiceName = getSuspectVoice(currentSuspect);
+      headerEl.innerHTML = `
+        <div class="flex items-center gap-3">
+          <div class="w-9 h-9 rounded-full border flex items-center justify-center text-xs font-bold ${currentSuspect.avatarBg || 'bg-slate-800 border-slate-600 text-slate-200'}">${escapeHtml(currentSuspect.initials || '??')}</div>
+          <div>
+            <div class="text-sm font-bold text-white">${escapeHtml(currentSuspect.name)}</div>
+            <div class="text-[11px] text-slate-400">${escapeHtml(currentSuspect.role || '')} • <span class="font-mono-tech text-sky-400">Głos AI: ${escapeHtml(voiceName)}</span></div>
+          </div>
+        </div>
+        <div class="flex items-center gap-2">
+          <button type="button" onclick="stopTTS()" class="px-2.5 py-1 rounded-md bg-slate-800 hover:bg-slate-700 text-xs text-slate-300 cursor-pointer">⏹ Stop</button>
+          <button type="button" onclick="clearInterrogationChat()" class="px-2.5 py-1 rounded-md bg-slate-800 hover:bg-red-950/60 border border-slate-700 text-xs text-slate-300 hover:text-red-300 cursor-pointer">Wyczyść protokół</button>
+        </div>
       `;
 
-      const sendBtn = document.getElementById('interrogation-send-btn');
-      if (sendBtn) sendBtn.disabled = isInterrogating;
+      const messages = st.interrogations[currentSuspect.id];
+      chatEl.innerHTML = messages
+        .map((m, idx) => {
+          const isUser = m.role === 'user';
+          return `
+            <div class="flex ${isUser ? 'justify-end' : 'justify-start'} animate-fade-in">
+              <div class="max-w-[85%] rounded-2xl px-4 py-3 text-xs sm:text-sm leading-relaxed border ${
+                isUser
+                  ? 'bg-amber-500/15 border-amber-500/40 text-amber-100 rounded-br-sm'
+                  : 'bg-[#0b0f17] border-slate-800 text-slate-200 rounded-bl-sm'
+              }">
+                <div class="flex items-center justify-between gap-3 mb-1">
+                  <span class="text-[10px] font-mono-tech uppercase ${isUser ? 'text-amber-400' : 'text-sky-400'}">
+                    ${isUser ? 'DETEKTYW (TY)' : escapeHtml(currentSuspect.name)}
+                  </span>
+                  <button type="button" onclick="speakMessage('${escapeHtml(currentSuspect.id)}', ${idx})" class="text-[10px] font-mono-tech text-slate-400 hover:text-sky-300 cursor-pointer">🔊 Odsłuchaj</button>
+                </div>
+                ${m.attachedDocCode ? `<div class="mb-1.5 inline-block px-2 py-0.5 rounded bg-red-950/50 border border-red-500/40 text-[10px] font-mono-tech text-red-300">📎 Okazano dowód: ${escapeHtml(m.attachedDocCode)}</div>` : ''}
+                <div>${escapeHtml(m.text)}</div>
+              </div>
+            </div>
+          `;
+        })
+        .join('');
+      chatEl.scrollTop = chatEl.scrollHeight;
+
+      const availableQuestions = (currentSuspect.suggestedQuestions || []).filter(
+        (q) => !q.requiresDoc || st.unlockedDocs.includes(q.requiresDoc)
+      );
+      suggEl.innerHTML = availableQuestions
+        .map((q, idx) => `
+          <button type="button" onclick="askSuggestedQuestion(${idx})" class="px-2.5 py-1.5 rounded-lg text-xs text-left transition cursor-pointer border ${
+            q.confront
+              ? 'bg-red-950/40 hover:bg-red-900/50 border-red-500/50 text-red-200 font-semibold'
+              : 'bg-slate-900 hover:bg-slate-800 border-slate-700 text-slate-300'
+          }">
+            ${escapeHtml(q.text)}
+          </button>
+        `)
+        .join('');
+
+      attachEl.innerHTML = '<option value="">📎 Bez okazywania dowodu</option>' + st.unlockedDocs
+        .map((docId) => {
+          const d = c.documents[docId];
+          if (!d) return '';
+          return `<option value="${escapeHtml(docId)}" ${st.attachedDocId === docId ? 'selected' : ''}>📎 Okaż: ${escapeHtml(d.code)} – ${escapeHtml(d.title)}</option>`;
+        })
+        .join('');
+
+      const greetKey = `${activeCaseId}:${currentSuspect.id}`;
+      if (triggerGreeting && voiceConfigState.autoSpeak && messages.length === 1 && !spokenGreetings.has(greetKey)) {
+        spokenGreetings.add(greetKey);
+        playTTS(messages[0].text, voiceName, currentSuspect.voiceStyle || '', `greet:${greetKey}`);
+      }
     }
 
-    function selectSuspect(id) {
-      const s = getCase().suspects[id];
-      if (!s || !isSuspectUnlocked(s)) return;
-      stopTTS();
-      getState().selectedSuspectId = id;
-      saveState();
-      renderInterrogation();
-      autoSpeakCurrentSuspectGreeting(true);
-    }
-
-    function autoSpeakCurrentSuspectGreeting(forceReplay = false) {
-      if (!hasEnteredGame || !voiceConfigState.autoSpeak) return;
+    function selectSuspect(suspectId) {
       const st = getState();
-      const suspect = getCase().suspects[st.selectedSuspectId];
-      if (!suspect || !isSuspectUnlocked(suspect)) return;
-      const key = `${activeCaseId}:${suspect.id}`;
-      if (!forceReplay && spokenGreetings.has(key)) return;
-      spokenGreetings.add(key);
-      speakText(suspect.greeting, getSuspectVoice(suspect), suspect.voiceStyle, `greet:${suspect.id}`);
+      st.selectedSuspectId = suspectId;
+      saveState();
+      renderInterrogation(true);
     }
 
     function setAttachedDoc(docId) {
-      getState().attachedDocId = docId;
+      const st = getState();
+      st.attachedDocId = docId;
+      saveState();
     }
 
-    function clearSuspectChat() {
+    function clearInterrogationChat() {
       const st = getState();
       if (!st.selectedSuspectId) return;
       stopTTS();
-      st.interrogations[st.selectedSuspectId] = [];
+      delete st.interrogations[st.selectedSuspectId];
+      spokenGreetings.delete(`${activeCaseId}:${st.selectedSuspectId}`);
       saveState();
-      renderInterrogation();
+      renderInterrogation(false);
     }
 
     function askSuggestedQuestion(idx) {
+      const c = getCase();
       const st = getState();
-      const suspect = getCase().suspects[st.selectedSuspectId];
+      const suspect = c.suspects[st.selectedSuspectId];
       if (!suspect) return;
-      const available = (suspect.suggestedQuestions || []).filter((q) => !q.requiresDoc || st.unlockedDocs.includes(q.requiresDoc));
+      const available = (suspect.suggestedQuestions || []).filter(
+        (q) => !q.requiresDoc || st.unlockedDocs.includes(q.requiresDoc)
+      );
       const q = available[idx];
       if (!q) return;
-      if (q.requiresDoc) st.attachedDocId = q.requiresDoc;
-      sendInterrogationQuestion(q.text);
+      if (q.requiresDoc) {
+        st.attachedDocId = q.requiresDoc;
+      }
+      sendInterrogationMessage(q.text);
     }
 
     function handleInterrogationSubmit(e) {
       e.preventDefault();
       const inp = document.getElementById('interrogation-input');
-      const txt = (inp?.value || '').trim();
-      if (!txt || isInterrogating) return;
+      const text = (inp?.value || '').trim();
+      if (!text) return;
       inp.value = '';
-      sendInterrogationQuestion(txt);
+      sendInterrogationMessage(text);
     }
 
-    async function callGeminiWithBackoff(systemPrompt, contents) {
-      const apiKey = customGeminiApiKey || '';
-      const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3-flash-preview:generateContent?key=${encodeURIComponent(apiKey)}`;
-      const res = await fetch(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          systemInstruction: { parts: [{ text: systemPrompt }] },
-          contents
-        })
-      });
-      if (!res.ok) throw new Error('HTTP ' + res.status);
-      const data = await res.json();
-      const text = data?.candidates?.[0]?.content?.parts?.[0]?.text;
-      if (!text) throw new Error('Brak tekstu odpowiedzi');
-      return text.trim();
-    }
-
-    function generateOfflineFallbackReply(suspect, questionText, attachedDoc) {
-      const q = questionText.toLowerCase();
+    function buildOfflineSuspectReply(suspect, userText, attachedDoc) {
+      const norm = normalizeQuery(userText + ' ' + (attachedDoc ? attachedDoc.title + ' ' + attachedDoc.code : ''));
       if (suspect.id === 'adam') {
-        if (attachedDoc?.id === 'doc_07' || q.includes('bts') || q.includes('składow')) {
-          return 'To... to musi być błąd operatora! Może przejeżdżałem w pobliżu, wracając z restauracji, ale na pewno nie wchodziłem do warsztatu!';
+        if (norm.includes('bts') || norm.includes('skladow') || norm.includes('akt07') || norm.includes('2135')) {
+          return 'Słucham?! To musi być jakiś błąd operatora! Może telefon stracił zasięg... Nie, czekaj, ja naprawdę byłem wtedy z Karoliną... To znaczy, wyszedłem tylko na chwilę zadzwonić!';
         }
-        if (attachedDoc?.id === 'doc_08' || q.includes('auto-parts') || q.includes('310') || q.includes('faktur')) {
-          return 'Nie będę odpowiadał na insynuacje bez mojego adwokata! Rozliczenia z Auto-Parts Plus były w pełni legalne... Marek przesadzał!';
+        if (norm.includes('autoparts') || norm.includes('310') || norm.includes('faktur') || norm.includes('akt08')) {
+          return 'To były normalne rozliczenia biznesowe ze spółką szwagra! Marek się nie znał na księgowości i przesadzał, nie miałem żadnego powodu, żeby robić mu krzywdę.';
         }
-        if (attachedDoc?.id === 'doc_10' || q.includes('żona') || q.includes('karolina') || q.includes('21:05')) {
-          return 'Karolina nie wie, co mówi! Tak, wyszedłem na chwilę z restauracji, bo Marek wysłał mi wiadomość, ale kiedy przyjechałem, już nie żył... proszę, chcę adwokata.';
+        if (norm.includes('karolin') || norm.includes('passat') || norm.includes('akt10') || norm.includes('2105')) {
+          return 'Karolina tak powiedziała?! Dobra... pojechałem na Składową po 21:05, bo Marek groził, że w poniedziałek pójdzie na policję z fakturami. Ale nie chciałem go zabić, to się wymknęło spod kontroli!';
         }
-        return 'Jak już zeznałem, od 20:30 do 22:30 byłem z żoną w restauracji La Strada. Mamy paragon. Powinniście raczej przycisnąć Bartosza Nowaka.';
+        return 'Powiedziałem już wszystko do protokołu. W sobotę od 20:30 do 22:30 byłem z żoną w restauracji La Strada. Sprawdźcie lepiej Bartosza Nowaka, to on groził Markowi.';
       }
       if (suspect.id === 'karolina') {
-        if (attachedDoc?.id === 'doc_07' || attachedDoc?.id === 'doc_08' || q.includes('passat') || q.includes('bts') || q.includes('brat')) {
-          return 'Dobrze, powiem prawdę... Adam kazał mi tak zeznać. Wyszedł z La Strady zaraz po 21:05, wziął mojego Passata i wrócił dopiero o 22:40. Jego kurtka pachniała spalinami...';
+        if (norm.includes('bts') || norm.includes('passat') || norm.includes('4821') || norm.includes('akt07') || norm.includes('akt08')) {
+          return 'Boże... nie mogę już kłamać. Adam wyszedł z restauracji zaraz po 21:05, wziął kluczyki do mojego Passata i powiedział, że musi coś pilnie załatwić z Markiem. Wrócił o 22:40 i jego kurtka pachniała spalinami!';
         }
-        return 'Byliśmy razem na kolacji rocznicowej. Adam nigdzie nie wychodził... przynajmniej tak mi się wydaje.';
+        return 'W sobotę byliśmy z Adamem na kolacji rocznicowej w La Stradzie. Mój Passat? Czasem Adam nim jeździ, ale tego wieczoru przecież byliśmy razem w centrum...';
       }
       if (suspect.id === 'bartosz') {
-        return 'Przejeżdżałem obok warsztatu o 19:40, a o 21:40 byłem na Orlenie – wszystko jest na kamerach! W piątek widziałem, że Marek znalazł jakieś przekręty w fakturach.';
+        return 'Mówiłem już dziesięć razy: o 19:40 tylko przejeżdżałem ul. Składową, a o 21:40 tankowałem na Orlenie, mam na to fakturę. Zobaczcie lepiej wyciągi bankowe firmy, Marek w piątek był wściekły, że ktoś go okrada.';
       }
-      return 'W czwartek pokłóciliśmy się o naprawę, ale w sobotę byłem na weselu w Gnieźnie. Pamiętam tylko, że Marek krzyczał na kogoś przez telefon o fakturach z Auto-Parts Plus.';
+      if (suspect.id === 'piotr') {
+        return 'W sobotę byłem cały wieczór na weselu w Gnieźnie. A w czwartek, kiedy wychodziłem z warsztatu, słyszałem jak Marek krzyczał przez telefon o jakichś pustych fakturach z Auto-Parts Plus.';
+      }
+      return 'Nie mam w tej sprawie nic więcej do dodania, panie inspektorze. Proszę sprawdzić dokumenty w aktach sprawy.';
     }
 
-    async function sendInterrogationQuestion(questionText) {
-      const curCase = getCase();
+    async function sendInterrogationMessage(questionText) {
+      if (isInterrogating) return;
+      const c = getCase();
       const st = getState();
-      const suspect = curCase.suspects[st.selectedSuspectId];
-      if (!suspect || isInterrogating) return;
+      const suspect = c.suspects[st.selectedSuspectId];
+      if (!suspect) return;
 
+      isInterrogating = true;
+      const sendBtn = document.getElementById('interrogation-send-btn');
+      if (sendBtn) sendBtn.disabled = true;
+
+      const attachedDoc = st.attachedDocId ? c.documents[st.attachedDocId] : null;
       if (!st.interrogations[suspect.id]) st.interrogations[suspect.id] = [];
-      const attachedDoc = st.attachedDocId ? curCase.documents[st.attachedDocId] : null;
-      const userMsgIdx = st.interrogations[suspect.id].push({
+
+      st.interrogations[suspect.id].push({
         role: 'user',
         text: questionText,
-        attachedDocCode: attachedDoc ? attachedDoc.code : null,
-        attachedDocSummary: attachedDoc ? `${attachedDoc.title}: ${attachedDoc.summary}` : null
-      }) - 1;
-
-      st.attachedDocId = '';
-      isInterrogating = true;
+        attachedDocCode: attachedDoc ? attachedDoc.code : null
+      });
       saveState();
-      renderInterrogation();
+      renderInterrogation(false);
+
+      const chatEl = document.getElementById('interrogation-chat');
+      const typingDiv = document.createElement('div');
+      typingDiv.className = 'text-xs font-mono-tech text-slate-500 animate-pulse';
+      typingDiv.textContent = `${suspect.name} zastanawia się nad odpowiedzią...`;
+      if (chatEl) {
+        chatEl.appendChild(typingDiv);
+        chatEl.scrollTop = chatEl.scrollHeight;
+      }
+
+      let replyText = '';
+      const apiKey = getEffectiveGeminiKey();
+
+      if (apiKey) {
+        try {
+          const historyContents = st.interrogations[suspect.id].slice(-8).map((m) => ({
+            role: m.role === 'user' ? 'user' : 'model',
+            parts: [{ text: m.attachedDocCode ? `[Śledczy okazuje dowód ${m.attachedDocCode}] ${m.text}` : m.text }]
+          }));
+          const docContext = attachedDoc
+            ? `\n\nŚledczy właśnie okazał Ci dokument ${attachedDoc.code} (${attachedDoc.title}): ${stripHtmlToText(attachedDoc.content).slice(0, 600)}`
+            : '';
+
+          const resp = await fetch(
+            `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`,
+            {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                systemInstruction: {
+                  parts: [{ text: (suspect.systemPrompt || '') + docContext }]
+                },
+                contents: historyContents
+              })
+            }
+          );
+          if (!resp.ok) throw new Error(`Gemini HTTP ${resp.status}`);
+          const data = await resp.json();
+          replyText = data?.candidates?.[0]?.content?.parts?.[0]?.text?.trim() || '';
+        } catch (err) {
+          console.warn('Fallback przesłuchania offline:', err);
+        }
+      }
+
+      if (!replyText) {
+        replyText = buildOfflineSuspectReply(suspect, questionText, attachedDoc);
+      }
+
+      if (typingDiv) typingDiv.remove();
+
+      st.interrogations[suspect.id].push({
+        role: 'suspect',
+        text: replyText
+      });
+      st.attachedDocId = '';
+      saveState();
+      renderInterrogation(false);
 
       if (voiceConfigState.autoSpeak) {
-        speakText(
+        const suspectVoice = getSuspectVoice(suspect);
+        playTTS(
           questionText,
           voiceConfigState.detectiveVoice,
-          'stanowczym, rzeczowym głosem detektywa prowadzącego przesłuchanie',
-          `msg:${suspect.id}:${userMsgIdx}`
+          'rzeczowym, stanowczym głosem śledczego',
+          null,
+          () => {
+            if (voiceConfigState.autoSpeak) {
+              playTTS(replyText, suspectVoice, suspect.voiceStyle || '');
+            }
+          }
         );
       }
 
-      const apiContents = st.interrogations[suspect.id].map((m) => ({
-        role: m.role === 'user' ? 'user' : 'model',
-        parts: [{
-          text: m.attachedDocCode
-            ? `[Śledczy okazuje dokument ${m.attachedDocCode}: ${m.attachedDocSummary}]\nPytanie śledczego: ${m.text}`
-            : m.text
-        }]
-      }));
-
-      let reply = '';
-      try {
-        reply = await callGeminiWithBackoff(suspect.systemPrompt, apiContents);
-      } catch (err) {
-        reply = generateOfflineFallbackReply(suspect, questionText, attachedDoc);
-      }
-
       isInterrogating = false;
-      const newIdx = st.interrogations[suspect.id].push({ role: 'model', text: reply }) - 1;
-      saveState();
-      renderInterrogation();
-
-      if (voiceConfigState.autoSpeak) {
-        queueOrSpeakText(reply, getSuspectVoice(suspect), suspect.voiceStyle || 'naturalnym głosem', `msg:${suspect.id}:${newIdx}`);
-      }
+      if (sendBtn) sendBtn.disabled = false;
     }
 
-    // --- ZAKŁADKA 4: DETEKTOR SPRZECZNOŚCI ---
+    // =========================================================================
+    // 12. ZAKŁADKA 4: DETEKTOR SPRZECZNOŚCI
+    // =========================================================================
     function renderDetector() {
       const c = getCase();
       const st = getState();
-      const pairs = c.contradictions?.pairs || [];
-      const statements = c.contradictions?.statements || [];
-      const evidences = c.contradictions?.evidences || [];
-
-      const countEl = document.getElementById('detector-count');
-      if (countEl) countEl.textContent = `${st.breakthroughIds.length}/${pairs.length}`;
-
       const stEl = document.getElementById('detector-statements');
       const evEl = document.getElementById('detector-evidences');
       const logEl = document.getElementById('breakthroughs-log');
+      const countEl = document.getElementById('detector-count');
       if (!stEl || !evEl || !logEl) return;
 
-      const solvedStatementIds = pairs.filter((p) => st.breakthroughIds.includes(p.id)).map((p) => p.statementId);
-      const solvedEvidenceIds = pairs.filter((p) => st.breakthroughIds.includes(p.id)).map((p) => p.evidenceId);
+      const pairs = c.contradictions?.pairs || [];
+      if (countEl) countEl.textContent = `${st.breakthroughIds.length}/${pairs.length}`;
 
-      const availSt = statements.filter((s) => !s.docId || st.unlockedDocs.includes(s.docId));
-      const availEv = evidences.filter((e) => !e.docId || st.unlockedDocs.includes(e.docId));
+      const solvedStatementIds = new Set(
+        pairs.filter((p) => st.breakthroughIds.includes(p.id)).map((p) => p.statementId)
+      );
+      const solvedEvidenceIds = new Set(
+        pairs.filter((p) => st.breakthroughIds.includes(p.id)).map((p) => p.evidenceId)
+      );
 
-      stEl.innerHTML = availSt.length === 0
-        ? '<div class="text-xs text-slate-500 p-3 bg-[#0b0f17] rounded-lg">Odkryj więcej akt, aby odblokować zeznania do weryfikacji.</div>'
-        : availSt.map((s) => {
-          const done = solvedStatementIds.includes(s.id);
-          const sel = st.selectedStatementId === s.id;
+      const statements = (c.contradictions?.statements || []).filter((s) => !s.docId || st.unlockedDocs.includes(s.docId));
+      const evidences = (c.contradictions?.evidences || []).filter((e) => !e.docId || st.unlockedDocs.includes(e.docId));
+
+      stEl.innerHTML = statements.length
+        ? statements
+            .map((s) => {
+              const solved = solvedStatementIds.has(s.id);
+              const selected = st.selectedStatementId === s.id;
+              return `
+                <button type="button" ${solved ? 'disabled' : ''} onclick="selectStatement('${escapeHtml(s.id)}')" class="w-full text-left p-3.5 rounded-xl border text-xs sm:text-sm transition ${
+                  solved
+                    ? 'bg-emerald-950/25 border-emerald-500/40 text-emerald-300 opacity-75 cursor-default'
+                    : selected
+                    ? 'bg-amber-500/20 border-amber-500 text-white cursor-pointer shadow-md'
+                    : 'bg-[#0b0f17] border-slate-800 hover:border-amber-500/50 text-slate-300 cursor-pointer'
+                }">
+                  ${solved ? '✓ ' : ''}${escapeHtml(s.label)}
+                </button>
+              `;
+            })
+            .join('')
+        : '<div class="text-xs text-slate-500 p-3 bg-[#0b0f17] rounded-xl border border-slate-800">Brak odblokowanych zeznań do analizy.</div>';
+
+      evEl.innerHTML = evidences.length
+        ? evidences
+            .map((ev) => {
+              const solved = solvedEvidenceIds.has(ev.id);
+              const selected = st.selectedEvidenceId === ev.id;
+              return `
+                <button type="button" ${solved ? 'disabled' : ''} onclick="selectEvidence('${escapeHtml(ev.id)}')" class="w-full text-left p-3.5 rounded-xl border text-xs sm:text-sm transition ${
+                  solved
+                    ? 'bg-emerald-950/25 border-emerald-500/40 text-emerald-300 opacity-75 cursor-default'
+                    : selected
+                    ? 'bg-red-500/20 border-red-500 text-white cursor-pointer shadow-md'
+                    : 'bg-[#0b0f17] border-slate-800 hover:border-red-500/50 text-slate-300 cursor-pointer'
+                }">
+                  ${solved ? '✓ ' : ''}${escapeHtml(ev.label)}
+                </button>
+              `;
+            })
+            .join('')
+        : '<div class="text-xs text-slate-500 p-3 bg-[#0b0f17] rounded-xl border border-slate-800">Odkryj najpierw twarde dowody w Bazie Policyjnej!</div>';
+
+      logEl.innerHTML = pairs
+        .map((p, idx) => {
+          const unlocked = st.breakthroughIds.includes(p.id);
+          if (!unlocked) {
+            return `
+              <div class="p-4 rounded-xl bg-[#0b0f17] border border-dashed border-slate-800 text-center flex flex-col items-center justify-center min-h-[110px]">
+                <div class="text-xs font-mono-tech text-slate-600 uppercase">PRZEŁOM #${idx + 1}</div>
+                <div class="text-xs text-slate-500 mt-1">Nierozwiązany</div>
+              </div>
+            `;
+          }
           return `
-            <button type="button" onclick="selectStatement('${s.id}')" ${done ? 'disabled' : ''} class="w-full text-left p-3 rounded-xl border text-xs sm:text-sm transition ${
-              done
-                ? 'bg-emerald-950/20 border-emerald-500/40 text-emerald-300/70 line-through cursor-default'
-                : sel
-                  ? 'bg-amber-500/20 border-amber-500 text-amber-100 cursor-pointer'
-                  : 'bg-[#0b0f17] border-slate-800 hover:border-slate-600 text-slate-200 cursor-pointer'
-            }">${escapeHtml(s.label)}</button>
-          `;
-        }).join('');
-
-      evEl.innerHTML = availEv.length === 0
-        ? '<div class="text-xs text-slate-500 p-3 bg-[#0b0f17] rounded-lg">Przeszukaj Bazę Policyjną, aby zdobyć twarde dowody.</div>'
-        : availEv.map((e) => {
-          const done = solvedEvidenceIds.includes(e.id);
-          const sel = st.selectedEvidenceId === e.id;
-          return `
-            <button type="button" onclick="selectEvidence('${e.id}')" ${done ? 'disabled' : ''} class="w-full text-left p-3 rounded-xl border text-xs sm:text-sm transition ${
-              done
-                ? 'bg-emerald-950/20 border-emerald-500/40 text-emerald-300/70 line-through cursor-default'
-                : sel
-                  ? 'bg-red-500/20 border-red-500 text-red-100 cursor-pointer'
-                  : 'bg-[#0b0f17] border-slate-800 hover:border-slate-600 text-slate-200 cursor-pointer'
-            }">${escapeHtml(e.label)}</button>
-          `;
-        }).join('');
-
-      logEl.innerHTML = pairs.map((p, idx) => {
-        const unlocked = st.breakthroughIds.includes(p.id);
-        return unlocked
-          ? `
-            <div class="bg-emerald-950/25 border border-emerald-500/40 rounded-xl p-4 space-y-1.5">
-              <div class="text-[10px] font-mono-tech text-emerald-400 uppercase">ODBLOKOWANO</div>
-              <div class="text-sm font-bold text-white">${escapeHtml(p.title)}</div>
+            <div class="p-4 rounded-xl bg-emerald-950/20 border border-emerald-500/40 space-y-1.5 animate-fade-in">
+              <div class="text-xs font-mono-tech font-bold text-emerald-400">⚡ ${escapeHtml(p.title)}</div>
               <p class="text-xs text-slate-300 leading-relaxed">${escapeHtml(p.desc)}</p>
             </div>
-          `
-          : `
-            <div class="bg-[#0b0f17] border border-dashed border-slate-800 rounded-xl p-4 flex flex-col items-center justify-center text-center min-h-[110px]">
-              <div class="text-xs font-mono-tech text-slate-600 uppercase">PRZEŁOM #${idx + 1}</div>
-              <div class="text-[11px] text-slate-600 mt-1">Nierozwiązana sprzeczność</div>
-            </div>
           `;
-      }).join('');
+        })
+        .join('');
     }
 
     function selectStatement(id) {
@@ -3162,8 +2746,8 @@
       const fb = document.getElementById('detector-feedback');
       if (!st.selectedStatementId || !st.selectedEvidenceId) {
         if (fb) {
-          fb.className = 'text-xs sm:text-sm text-amber-400';
           fb.textContent = 'Zaznacz jedno stwierdzenie po lewej i jeden dowód po prawej.';
+          fb.className = 'text-xs sm:text-sm text-amber-400';
         }
         return;
       }
@@ -3172,73 +2756,57 @@
         (p) => p.statementId === st.selectedStatementId && p.evidenceId === st.selectedEvidenceId
       );
 
-      if (match && !st.breakthroughIds.includes(match.id)) {
-        st.breakthroughIds.push(match.id);
-        st.selectedStatementId = null;
-        st.selectedEvidenceId = null;
-        if (match.unlocksDoc) unlockDocument(match.unlocksDoc);
-        saveState();
-        updateHeaderStats();
-        renderDetector();
-        renderTimeline();
+      if (!match) {
         if (fb) {
-          fb.className = 'text-xs sm:text-sm text-emerald-400 font-semibold';
-          fb.textContent = `PRZEŁOM! ${match.title}`;
-        }
-        showToast(`Odkryto przełom w śledztwie: ${match.title}`, 'emerald');
-      } else {
-        if (fb) {
+          fb.textContent = 'Brak bezpośredniej sprzeczności między wybranymi elementami. Spróbuj innej pary.';
           fb.className = 'text-xs sm:text-sm text-red-400';
-          fb.textContent = 'Te dwa elementy nie tworzą bezpośredniej sprzeczności. Spróbuj innego połączenia.';
         }
+        showToast('Te dwa elementy nie tworzą bezpośredniej sprzeczności.', 'red');
+        return;
       }
+
+      if (!st.breakthroughIds.includes(match.id)) {
+        st.breakthroughIds.push(match.id);
+        if (match.unlocksDoc) unlockDocument(match.unlocksDoc);
+      }
+      st.selectedStatementId = null;
+      st.selectedEvidenceId = null;
+      saveState();
+      updateHeaderStats();
+      renderDetector();
+      if (fb) {
+        fb.textContent = `PRZEŁOM ZALICZONY: ${match.title}`;
+        fb.className = 'text-xs sm:text-sm text-emerald-400 font-bold';
+      }
+      showToast(`⚡ ${match.title}`, 'emerald');
     }
 
-    // --- ZAKŁADKA 5: OŚ CZASU (DYNAMICZNA DLA KAŻDEJ SPRAWY) ---
-    function parseTimeToMinutes(timeStr) {
-      const parts = String(timeStr || '18:00').split(':');
-      const h = parseInt(parts[0], 10) || 0;
-      const m = parseInt(parts[1], 10) || 0;
-      return h * 60 + m;
-    }
-
-    function formatMinutesToTime(totalMin) {
-      const wrapped = ((totalMin % 1440) + 1440) % 1440;
-      const h = String(Math.floor(wrapped / 60)).padStart(2, '0');
-      const m = String(wrapped % 60).padStart(2, '0');
-      return `${h}:${m}`;
+    // =========================================================================
+    // 13. ZAKŁADKA 5: OŚ CZASU I NOTATKI
+    // =========================================================================
+    function parseMinutes(hhmm) {
+      const parts = String(hhmm || '00:00').split(':').map(Number);
+      return (parts[0] || 0) * 60 + (parts[1] || 0);
     }
 
     function renderTimeline() {
       const c = getCase();
       const st = getState();
-      const tl = c.timeline;
+      const tl = c.timeline || CASE_01_DATA.timeline;
 
       const subEl = document.getElementById('timeline-subtitle');
-      const toggleContainer = document.getElementById('cctv-toggle-container');
-      const toggleTitle = document.getElementById('cctv-toggle-title');
-      const btn = document.getElementById('cctv-toggle-btn');
-      const knob = document.getElementById('cctv-toggle-knob');
-      const sub = document.getElementById('cctv-toggle-sub');
-      const axisEl = document.getElementById('timeline-axis-labels');
+      const labelsEl = document.getElementById('timeline-axis-labels');
       const t1Title = document.getElementById('track1-title');
       const t2Title = document.getElementById('track2-title');
       const t2Sub = document.getElementById('track2-sub');
       const t3Title = document.getElementById('track3-title');
-      const modeLbl = document.getElementById('cctv-mode-label');
+      const toggleBox = document.getElementById('cctv-toggle-container');
+      const toggleTitle = document.getElementById('cctv-toggle-title');
+      const toggleSub = document.getElementById('cctv-toggle-sub');
+      const toggleBtn = document.getElementById('cctv-toggle-btn');
+      const toggleKnob = document.getElementById('cctv-toggle-knob');
+      const modeLabel = document.getElementById('cctv-mode-label');
       const matchBadge = document.getElementById('timeline-match-badge');
-      const track1 = document.getElementById('track-cctv');
-      const track2 = document.getElementById('track-facts');
-      const track3 = document.getElementById('track-bts');
-
-      if (!tl) {
-        if (subEl) subEl.textContent = 'REKONSTRUKCJA ZDARZEŃ // BRAK DANYCH OSI CZASU';
-        if (toggleContainer) toggleContainer.classList.add('hidden');
-        if (track1) track1.innerHTML = '<div class="h-full flex items-center justify-center text-xs text-slate-600">Ta sprawa nie zawiera zdefiniowanej osi czasu.</div>';
-        if (track2) track2.innerHTML = '';
-        if (track3) track3.innerHTML = '';
-        return;
-      }
 
       if (subEl) subEl.textContent = tl.subtitle || 'REKONSTRUKCJA ZDARZEŃ';
       if (t1Title) t1Title.textContent = tl.track1Title || 'TOR 1';
@@ -3246,107 +2814,99 @@
       if (t2Sub) t2Sub.textContent = tl.track2Sub || '';
       if (t3Title) t3Title.textContent = tl.track3Title || 'TOR 3';
 
-      const startMin = parseTimeToMinutes(tl.startTime || '18:00');
-      const endMin = Math.max(startMin + 60, parseTimeToMinutes(tl.endTime || '23:30'));
-      const spanMin = endMin - startMin;
-      const toPct = (min) => Math.max(0, Math.min(100, ((min - startMin) / spanMin) * 100));
-
-      if (axisEl) {
-        const labels = tl.labels && tl.labels.length
-          ? tl.labels
-          : [0, 0.2, 0.4, 0.6, 0.8, 1].map((f) => formatMinutesToTime(Math.round(startMin + spanMin * f)));
-        axisEl.innerHTML = labels.map((l) => `<span>${escapeHtml(l)}</span>`).join('');
+      if (labelsEl && tl.labels) {
+        labelsEl.innerHTML = tl.labels.map((l) => `<span>${escapeHtml(l)}</span>`).join('');
       }
 
-      const hasCorrectionFeature = Boolean(tl.correctionBreakthroughId && tl.correctionOffsetMinutes);
-      const hasBt = hasCorrectionFeature && st.breakthroughIds.includes(tl.correctionBreakthroughId);
-      const corrected = hasBt && st.cctvCorrected;
-
-      if (toggleContainer) {
-        toggleContainer.classList.toggle('hidden', !hasCorrectionFeature);
+      const canCorrect = !tl.correctionBreakthroughId || st.breakthroughIds.includes(tl.correctionBreakthroughId);
+      if (toggleBox) {
+        toggleBox.style.display = tl.correctionOffsetMinutes ? 'flex' : 'none';
       }
-      if (toggleTitle) toggleTitle.textContent = tl.correctionTitle || 'Korekta zegara';
-
-      if (hasCorrectionFeature && btn && knob && sub) {
-        if (hasBt) {
-          btn.className = `relative inline-flex h-6 w-11 items-center rounded-full cursor-pointer transition-colors ${corrected ? 'bg-emerald-500' : 'bg-slate-700'}`;
-          knob.className = `inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${corrected ? 'translate-x-6' : 'translate-x-1'}`;
-          sub.textContent = corrected ? 'Aktywna korekta czasu' : 'Kliknij, aby skorygować czas';
-          sub.className = `text-[11px] font-mono-tech ${corrected ? 'text-emerald-400' : 'text-amber-400'}`;
+      if (toggleTitle) toggleTitle.textContent = tl.correctionTitle || 'Korekta czasu';
+      if (toggleSub) {
+        toggleSub.textContent = canCorrect
+          ? (st.cctvCorrected ? 'Korekta aktywna' : 'Kliknij, aby skorygować')
+          : 'Wymaga przełomu w Detektorze';
+      }
+      if (toggleBtn && toggleKnob) {
+        if (!canCorrect) {
+          toggleBtn.className = 'relative inline-flex h-6 w-11 items-center rounded-full bg-slate-800 opacity-50 cursor-not-allowed transition-colors';
+          toggleKnob.className = 'inline-block h-4 w-4 transform rounded-full bg-white translate-x-1 transition-transform';
+        } else if (st.cctvCorrected) {
+          toggleBtn.className = 'relative inline-flex h-6 w-11 items-center rounded-full bg-emerald-500 cursor-pointer transition-colors';
+          toggleKnob.className = 'inline-block h-4 w-4 transform rounded-full bg-white translate-x-6 transition-transform';
         } else {
-          btn.className = 'relative inline-flex h-6 w-11 items-center rounded-full bg-slate-800 opacity-50 cursor-not-allowed transition-colors';
-          knob.className = 'inline-block h-4 w-4 transform rounded-full bg-white translate-x-1 transition-transform';
-          sub.textContent = 'Wymaga przełomu w Detektorze';
+          toggleBtn.className = 'relative inline-flex h-6 w-11 items-center rounded-full bg-slate-700 cursor-pointer transition-colors';
+          toggleKnob.className = 'inline-block h-4 w-4 transform rounded-full bg-white translate-x-1 transition-transform';
         }
       }
-
-      if (modeLbl) {
-        modeLbl.textContent = hasCorrectionFeature
-          ? (corrected ? (tl.correctionActiveLabel || 'Czas skorygowany') : (tl.correctionRawLabel || 'Zapis surowy'))
-          : 'Czas lokalny';
+      if (modeLabel) {
+        modeLabel.textContent = st.cctvCorrected ? (tl.correctionActiveLabel || 'Skorygowany') : (tl.correctionRawLabel || 'Zapis surowy');
+        modeLabel.className = st.cctvCorrected ? 'text-emerald-400 font-bold' : 'text-slate-500';
       }
+
+      const startMin = parseMinutes(tl.startTime || '18:00');
+      const endMin = parseMinutes(tl.endTime || '23:30');
+      const span = Math.max(1, endMin - startMin);
+
+      const colorMap = {
+        sky: 'bg-sky-500/25 border-sky-500/60 text-sky-200',
+        amber: 'bg-amber-500/25 border-amber-500/60 text-amber-200',
+        red: 'bg-red-600/35 border-red-500 text-red-100',
+        emerald: 'bg-emerald-500/25 border-emerald-500/60 text-emerald-200'
+      };
+
+      const renderTrack = (trackNum, containerId, includeDangerZone = false, emptyMsg = '') => {
+        const el = document.getElementById(containerId);
+        if (!el) return;
+        let html = '';
+        if (includeDangerZone && tl.dangerZoneStart && tl.dangerZoneEnd) {
+          const dLeft = Math.max(0, ((parseMinutes(tl.dangerZoneStart) - startMin) / span) * 100);
+          const dWidth = Math.min(100 - dLeft, ((parseMinutes(tl.dangerZoneEnd) - parseMinutes(tl.dangerZoneStart)) / span) * 100);
+          html += `<div class="absolute inset-y-0 bg-red-500/10 border-x border-red-500/30 pointer-events-none" style="left:${dLeft}%; width:${dWidth}%;"></div>`;
+        }
+        const evs = (tl.events || []).filter((ev) => ev.track === trackNum && (!ev.requiresDoc || st.unlockedDocs.includes(ev.requiresDoc)));
+        if (!evs.length && emptyMsg) {
+          html += `<div class="h-full flex items-center justify-center text-[11px] font-mono-tech text-slate-600 px-3 text-center">${escapeHtml(emptyMsg)}</div>`;
+        } else {
+          evs.forEach((ev) => {
+            const offset = ev.applyCorrection && st.cctvCorrected ? (tl.correctionOffsetMinutes || 0) : 0;
+            const sM = parseMinutes(ev.startTime) + offset;
+            const eM = parseMinutes(ev.endTime) + offset;
+            const left = Math.max(0, Math.min(96, ((sM - startMin) / span) * 100));
+            const width = Math.max(6, Math.min(100 - left, ((eM - sM) / span) * 100));
+            const colKey = ev.applyCorrection && st.cctvCorrected && ev.correctedColor ? ev.correctedColor : (ev.color || 'sky');
+            html += `
+              <div class="timeline-block absolute top-1.5 bottom-1.5 rounded-md border px-2 flex items-center text-[10px] sm:text-xs font-mono-tech font-semibold truncate ${colorMap[colKey] || colorMap.sky}" style="left:${left}%; width:${width}%;" title="${escapeHtml(ev.label)}">
+                ${escapeHtml(ev.label)}
+              </div>
+            `;
+          });
+        }
+        el.innerHTML = html;
+      };
+
+      renderTrack(1, 'track-cctv', false);
+      renderTrack(2, 'track-facts', true);
+      renderTrack(3, 'track-bts', false, tl.track3EmptyText || 'Brak danych w tym torze.');
+
       if (matchBadge) {
-        const showMatch = corrected && (!tl.matchRequiresDoc || st.unlockedDocs.includes(tl.matchRequiresDoc));
+        const showMatch = st.cctvCorrected && (!tl.matchRequiresDoc || st.unlockedDocs.includes(tl.matchRequiresDoc));
         matchBadge.classList.toggle('hidden', !showMatch);
       }
 
-      const colorMap = {
-        sky: 'bg-sky-500/30 border-sky-400/70 text-sky-200',
-        amber: 'bg-amber-500/30 border-amber-400 text-white font-bold',
-        emerald: 'bg-emerald-500/25 border-emerald-500/60 text-emerald-200',
-        red: 'bg-red-600/40 border-red-400 text-white font-bold'
-      };
-
-      const renderEventBlock = (ev) => {
-        const offset = (corrected && ev.applyCorrection) ? (tl.correctionOffsetMinutes || 0) : 0;
-        const sMin = parseTimeToMinutes(ev.startTime) + offset;
-        const eMin = parseTimeToMinutes(ev.endTime) + offset;
-        const left = toPct(sMin);
-        const width = Math.max(11, toPct(eMin) - left);
-        const cKey = (corrected && ev.applyCorrection && ev.correctedColor) ? ev.correctedColor : (ev.color || 'sky');
-        const cls = colorMap[cKey] || colorMap.sky;
-        const timeTag = ev.applyCorrection ? ` ${formatMinutesToTime(sMin)}` : '';
-        return `
-          <div class="timeline-block absolute top-2 bottom-2 rounded border px-2 flex items-center text-[10px] font-mono-tech whitespace-nowrap overflow-hidden ${cls}" style="left:${left}%; width:${width}%;">
-            ${escapeHtml(ev.label)}${escapeHtml(timeTag)}
-          </div>
-        `;
-      };
-
-      const visibleEvents = (tl.events || []).filter((ev) => !ev.requiresDoc || st.unlockedDocs.includes(ev.requiresDoc));
-      const t1Events = visibleEvents.filter((e) => e.track === 1);
-      const t2Events = visibleEvents.filter((e) => e.track === 2);
-      const t3Events = visibleEvents.filter((e) => e.track === 3);
-
-      if (track1) {
-        track1.innerHTML = t1Events.length
-          ? t1Events.map(renderEventBlock).join('')
-          : '<div class="h-full flex items-center justify-center text-[11px] font-mono-tech text-slate-600">Brak zdarzeń na tym torze</div>';
-      }
-
-      if (track2) {
-        let dangerHtml = '';
-        if (tl.dangerZoneStart && tl.dangerZoneEnd) {
-          const dLeft = toPct(parseTimeToMinutes(tl.dangerZoneStart));
-          const dRight = toPct(parseTimeToMinutes(tl.dangerZoneEnd));
-          dangerHtml = `<div class="absolute top-0 bottom-0 bg-red-950/35 border-l border-dashed border-red-500/60" style="left:${dLeft}%; width:${Math.max(5, dRight - dLeft)}%;"></div>`;
-        }
-        track2.innerHTML = dangerHtml + t2Events.map(renderEventBlock).join('');
-      }
-
-      if (track3) {
-        track3.innerHTML = t3Events.length
-          ? t3Events.map(renderEventBlock).join('')
-          : `<div class="h-full flex items-center justify-center text-[11px] font-mono-tech text-slate-600">${escapeHtml(tl.track3EmptyText || 'Brak logów cyfrowych')}</div>`;
+      const notesEl = document.getElementById('investigator-notes');
+      if (notesEl && notesEl.value !== (st.notes || '')) {
+        notesEl.value = st.notes || '';
       }
     }
 
     function toggleCctvCorrection() {
-      const tl = getCase().timeline;
+      const c = getCase();
       const st = getState();
-      if (!tl || !tl.correctionBreakthroughId) return;
-      if (!st.breakthroughIds.includes(tl.correctionBreakthroughId)) {
-        showToast('Najpierw udowodnij rozbieżność czasową w Detektorze Sprzeczności.', 'amber');
+      const tl = c.timeline || CASE_01_DATA.timeline;
+      if (tl.correctionBreakthroughId && !st.breakthroughIds.includes(tl.correctionBreakthroughId)) {
+        showToast('Najpierw udowodnij błąd zegara w zakładce 4. DETEKTOR SPRZECZNOŚCI.', 'amber');
         return;
       }
       st.cctvCorrected = !st.cctvCorrected;
@@ -3354,318 +2914,278 @@
       renderTimeline();
     }
 
-    // --- ZAKŁADKA 6: AKT OSKARŻENIA ---
-    function renderIndictmentForm() {
+    // =========================================================================
+    // 14. ZAKŁADKA 6: AKT OSKARŻENIA I RANKING
+    // =========================================================================
+    function renderIndictment() {
       const c = getCase();
       const titleEl = document.getElementById('indictment-title');
       const fieldsEl = document.getElementById('indictment-fields');
-      if (titleEl) titleEl.textContent = `AKT OSKARŻENIA — ${c.title}`;
+      const resEl = document.getElementById('indictment-result');
       if (!fieldsEl) return;
 
-      fieldsEl.innerHTML = (c.indictment || []).map((q) => `
-        <div>
-          <label class="block text-xs sm:text-sm font-bold text-slate-200 mb-1.5">${escapeHtml(q.label)}</label>
-          <select id="ind-${escapeHtml(q.id)}" class="w-full bg-[#0b0f17] border border-slate-700 focus:border-amber-500 rounded-xl px-3.5 py-2.5 text-sm text-slate-100 outline-none">
-            <option value="">-- Wybierz odpowiedź --</option>
-            ${(q.options || []).map((o) => `<option value="${escapeHtml(o.value)}">${escapeHtml(o.label)}</option>`).join('')}
-          </select>
-        </div>
-      `).join('');
+      if (titleEl) titleEl.textContent = `AKT OSKARŻENIA — ${c.title}`;
+      if (resEl) resEl.classList.add('hidden');
+
+      fieldsEl.innerHTML = (c.indictment || [])
+        .map((q) => `
+          <div>
+            <label for="ind_${escapeHtml(q.id)}" class="block text-xs sm:text-sm font-semibold text-slate-200 mb-1.5">${escapeHtml(q.label)}</label>
+            <select id="ind_${escapeHtml(q.id)}" class="w-full bg-[#0b0f17] border border-slate-700 focus:border-amber-500 rounded-xl px-3.5 py-2.5 text-xs sm:text-sm text-slate-100 outline-none">
+              <option value="">-- Wybierz odpowiedź --</option>
+              ${(q.options || []).map((opt) => `<option value="${escapeHtml(opt.value)}">${escapeHtml(opt.label)}</option>`).join('')}
+            </select>
+          </div>
+        `)
+        .join('');
+    }
+
+    function calculateRank(scorePct, hintsUsed, elapsedSeconds) {
+      if (hintsUsed === 0 && elapsedSeconds < 600) return 'Główny Inspektor Kryminalny';
+      if (hintsUsed <= 2) return 'Starszy Analityk KWP';
+      return 'Komisarz Dochodzeniowy';
+    }
+
+    function calculateCasePoints(st, totalDocs) {
+      const base = 1000;
+      const hintPenalty = (st.hintsUsed || 0) * 80;
+      const timeBonus = Math.max(0, 300 - Math.floor((st.elapsedSeconds || 0) / 4));
+      const docBonus = Math.round(((st.unlockedDocs?.length || 0) / Math.max(1, totalDocs)) * 200);
+      return Math.max(200, base - hintPenalty + timeBonus + docBonus);
+    }
+
+    async function saveScoreToLeaderboard(caseId, points, elapsedSeconds, rankTitle) {
+      if (!db || !currentUser || !isGoogleSignedIn) return;
+      const nick = currentNickname || currentUser.displayName || 'Śledczy';
+      try {
+        const ref = doc(db, 'artifacts', appId, 'public', 'data', 'leaderboard', currentUser.uid);
+        let existing = {};
+        try {
+          const snap = await getDoc(ref);
+          if (snap.exists()) existing = snap.data() || {};
+        } catch (e) {}
+
+        const casesSolved = existing.casesSolved || {};
+        const prev = casesSolved[caseId];
+        if (!prev || points > (prev.points || 0)) {
+          casesSolved[caseId] = { points, time: elapsedSeconds, rank: rankTitle, updatedAt: Date.now() };
+        }
+        const solvedList = Object.values(casesSolved);
+        const totalPoints = solvedList.reduce((acc, item) => acc + (item.points || 0), 0);
+        const totalTime = solvedList.reduce((acc, item) => acc + (item.time || 0), 0);
+
+        await setDoc(ref, {
+          uid: currentUser.uid,
+          nickname: nick,
+          casesCount: solvedList.length,
+          totalPoints,
+          totalTime,
+          rank: rankTitle,
+          casesSolved,
+          updatedAt: Date.now()
+        }, { merge: true });
+      } catch (e) {
+        console.warn('Nie udało się zapisać wyniku do rankingu:', e);
+      }
     }
 
     function submitIndictment(e) {
       e.preventDefault();
       const c = getCase();
       const st = getState();
-      const qs = c.indictment || [];
-      if (qs.length === 0) return;
+      const questions = c.indictment || [];
+      const resEl = document.getElementById('indictment-result');
+      if (!questions.length || !resEl) return;
 
       let correctCount = 0;
       const wrongLabels = [];
-      qs.forEach((q) => {
-        const sel = document.getElementById(`ind-${q.id}`);
-        const val = sel ? sel.value : '';
-        if (val === q.correct) correctCount++;
-        else wrongLabels.push(q.label);
-      });
-
-      const pct = Math.round((correctCount / qs.length) * 100);
-      const resBox = document.getElementById('indictment-result');
-      resBox.classList.remove('hidden');
-
-      if (correctCount === qs.length) {
-        st.solved = true;
-        saveState();
-        recordScoreToLeaderboard();
-        resBox.className = 'rounded-xl p-4 border bg-emerald-950/30 border-emerald-500/50 text-emerald-300 text-sm font-semibold';
-        resBox.textContent = '100% zgodności z materiałem dowodowym! Prokuratura zatwierdziła akt oskarżenia.';
-        showVictoryModal();
-      } else {
-        resBox.className = 'rounded-xl p-4 border bg-amber-950/30 border-amber-500/50 text-amber-200 text-xs sm:text-sm space-y-2';
-        resBox.innerHTML = `
-          <div class="font-bold text-amber-400">Zgodność raportu: ${pct}% (${correctCount}/${qs.length})</div>
-          <div>Prokurator zwrócił wniosek do uzupełnienia. Sprawdź ponownie poniższe punkty:</div>
-          <ul class="list-disc pl-5 text-slate-300 space-y-0.5">${wrongLabels.map((l) => `<li>${escapeHtml(l)}</li>`).join('')}</ul>
-        `;
+      for (const q of questions) {
+        const val = document.getElementById(`ind_${q.id}`)?.value || '';
+        if (!val) {
+          resEl.className = 'rounded-xl p-4 border bg-amber-950/30 border-amber-500/50 text-amber-200 text-xs sm:text-sm';
+          resEl.textContent = 'Uzupełnij wszystkie punkty Aktu Oskarżenia przed jego złożeniem.';
+          resEl.classList.remove('hidden');
+          return;
+        }
+        if (val === q.correct) {
+          correctCount++;
+        } else {
+          wrongLabels.push(q.label);
+        }
       }
-    }
 
-    function showVictoryModal() {
-      const c = getCase();
-      const st = getState();
+      const pct = Math.round((correctCount / questions.length) * 100);
+      if (correctCount < questions.length) {
+        resEl.className = 'rounded-xl p-4 border bg-red-950/30 border-red-500/50 text-red-200 text-xs sm:text-sm space-y-2';
+        resEl.innerHTML = `
+          <div class="font-bold">Zgodność aktu oskarżenia: ${pct}% (${correctCount}/${questions.length})</div>
+          <div class="text-xs text-red-300">Prokurator odrzucił wniosek. Ponownie zweryfikuj następujące punkty:</div>
+          <ul class="list-disc pl-5 text-xs space-y-1">${wrongLabels.map((l) => `<li>${escapeHtml(l)}</li>`).join('')}</ul>
+        `;
+        resEl.classList.remove('hidden');
+        return;
+      }
+
+      st.solved = true;
+      saveState();
+
       const totalDocs = Object.keys(c.documents || {}).length;
-      const mm = String(Math.floor(st.elapsedSeconds / 60)).padStart(2, '0');
-      const ss = String(st.elapsedSeconds % 60).padStart(2, '0');
+      const rankTitle = calculateRank(100, st.hintsUsed || 0, st.elapsedSeconds || 0);
+      const pts = calculateCasePoints(st, totalDocs);
 
-      let rank = 'Młodszy Analityk Kryminalny';
-      if (st.hintsUsed === 0 && st.unlockedDocs.length >= totalDocs - 1) rank = 'Główny Inspektor Wydziału Zabójstw';
-      else if (st.hintsUsed <= 2) rank = 'Starszy Komisarz Śledczy';
+      saveScoreToLeaderboard(c.id, pts, st.elapsedSeconds || 0, rankTitle);
 
-      document.getElementById('vic-summary').textContent = c.victorySummary || 'Sprawa rozwiązana!';
-      document.getElementById('vic-time').textContent = `${mm}:${ss}`;
-      document.getElementById('vic-hints').textContent = String(st.hintsUsed);
+      document.getElementById('vic-summary').textContent = c.victorySummary || 'Sprawa została rozwiązana w 100%!';
+      document.getElementById('vic-time').textContent = formatTime(st.elapsedSeconds || 0);
+      document.getElementById('vic-hints').textContent = String(st.hintsUsed || 0);
       document.getElementById('vic-docs').textContent = `${st.unlockedDocs.length}/${totalDocs}`;
-      document.getElementById('vic-rank').textContent = rank;
+      document.getElementById('vic-rank').textContent = `${rankTitle} (${pts} pkt)`;
       openModal('modal-victory');
     }
 
-    // --- ZAKŁADKA 7: RANKING GRACZY PO NICKU ---
-    function calculateCaseScore(c, st) {
-      const totalDocs = Math.max(1, Object.keys(c.documents || {}).length);
-      const docBonus = Math.round((st.unlockedDocs.length / totalDocs) * 300);
-      const btBonus = st.breakthroughIds.length * 100;
-      const hintPenalty = st.hintsUsed * 120;
-      const timePenalty = Math.min(350, Math.floor((st.elapsedSeconds || 0) / 15) * 5);
-      return Math.max(100, 1000 + docBonus + btBonus - hintPenalty - timePenalty);
-    }
-
-    function getRankName(hintsUsed, unlockedCount, totalDocs) {
-      if (hintsUsed === 0 && unlockedCount >= totalDocs - 1) return 'Główny Inspektor Wydziału Zabójstw';
-      if (hintsUsed <= 2) return 'Starszy Komisarz Śledczy';
-      return 'Młodszy Analityk Kryminalny';
-    }
-
-    async function recordScoreToLeaderboard() {
-      const c = getCase();
-      const st = getState();
-      const totalDocs = Object.keys(c.documents || {}).length;
-      const score = calculateCaseScore(c, st);
-      const rank = getRankName(st.hintsUsed, st.unlockedDocs.length, totalDocs);
-      const nick = currentNickname || (isGoogleSignedIn ? (currentUser?.displayName?.split(' ')[0] || 'Śledczy') : 'Gość');
-      const uid = currentUser?.uid || 'local_guest';
-
-      const caseRecord = {
-        score,
-        time: st.elapsedSeconds || 0,
-        hints: st.hintsUsed || 0,
-        rank,
-        solvedAt: Date.now()
-      };
-
-      // Aktualizuj lokalną kopię rankingu (działa też bez Firestore)
-      let entry = leaderboardEntries.find((e) => e.uid === uid);
-      if (!entry) {
-        entry = { uid, nickname: nick, cases: {}, totalScore: 0, solvedCount: 0, totalTime: 0, bestRank: rank, updatedAt: Date.now() };
-        leaderboardEntries.push(entry);
-      }
-      entry.nickname = nick;
-      if (!entry.cases) entry.cases = {};
-      const prev = entry.cases[c.id];
-      if (!prev || score > prev.score || (score === prev.score && caseRecord.time < prev.time)) {
-        entry.cases[c.id] = caseRecord;
-      }
-      const vals = Object.values(entry.cases);
-      entry.solvedCount = vals.length;
-      entry.totalScore = vals.reduce((acc, v) => acc + (v.score || 0), 0);
-      entry.totalTime = vals.reduce((acc, v) => acc + (v.time || 0), 0);
-      entry.bestRank = rank;
-      entry.updatedAt = Date.now();
-
-      if (db && currentUser && isGoogleSignedIn) {
-        try {
-          const ref = doc(db, 'artifacts', appId, 'public', 'data', 'leaderboard', currentUser.uid);
-          const snap = await getDoc(ref);
-          const mergedCases = { ...(snap.exists() ? (snap.data().cases || {}) : {}) };
-          const oldCloud = mergedCases[c.id];
-          if (!oldCloud || score > oldCloud.score || (score === oldCloud.score && caseRecord.time < oldCloud.time)) {
-            mergedCases[c.id] = caseRecord;
-          }
-          const cloudVals = Object.values(mergedCases);
-          await setDoc(ref, {
-            uid: currentUser.uid,
-            nickname: nick,
-            cases: mergedCases,
-            solvedCount: cloudVals.length,
-            totalScore: cloudVals.reduce((acc, v) => acc + (v.score || 0), 0),
-            totalTime: cloudVals.reduce((acc, v) => acc + (v.time || 0), 0),
-            bestRank: rank,
-            updatedAt: Date.now()
-          }, { merge: true });
-        } catch (e) {}
-      }
-      renderRanking();
-    }
-
+    // =========================================================================
+    // 15. ZAKŁADKA 7: RANKING GRACZY
+    // =========================================================================
     function setRankingMode(mode) {
       rankingMode = mode;
-      const gBtn = document.getElementById('rank-mode-global');
-      const cBtn = document.getElementById('rank-mode-case');
-      if (gBtn && cBtn) {
-        gBtn.className = mode === 'global'
-          ? 'px-3 py-1.5 rounded-lg text-xs font-mono-tech font-bold bg-amber-500/20 border border-amber-500/60 text-amber-300 cursor-pointer transition'
-          : 'px-3 py-1.5 rounded-lg text-xs font-mono-tech bg-slate-900 border border-slate-800 text-slate-400 hover:text-slate-200 cursor-pointer transition';
-        cBtn.className = mode === 'case'
-          ? 'px-3 py-1.5 rounded-lg text-xs font-mono-tech font-bold bg-amber-500/20 border border-amber-500/60 text-amber-300 cursor-pointer transition'
-          : 'px-3 py-1.5 rounded-lg text-xs font-mono-tech bg-slate-900 border border-slate-800 text-slate-400 hover:text-slate-200 cursor-pointer transition';
+      const btnG = document.getElementById('rank-mode-global');
+      const btnC = document.getElementById('rank-mode-case');
+      if (btnG && btnC) {
+        const activeCls = 'px-3 py-1.5 rounded-lg text-xs font-mono-tech font-bold bg-amber-500/20 border border-amber-500/60 text-amber-300 cursor-pointer transition';
+        const idleCls = 'px-3 py-1.5 rounded-lg text-xs font-mono-tech bg-slate-900 border border-slate-800 text-slate-400 hover:text-slate-200 cursor-pointer transition';
+        btnG.className = mode === 'global' ? activeCls : idleCls;
+        btnC.className = mode === 'case' ? activeCls : idleCls;
       }
       renderRanking();
-    }
-
-    function formatDurationShort(sec) {
-      const s = Math.max(0, Math.floor(sec || 0));
-      const mm = String(Math.floor(s / 60)).padStart(2, '0');
-      const ss = String(s % 60).padStart(2, '0');
-      return `${mm}:${ss}`;
     }
 
     function renderRanking() {
-      const tbody = document.getElementById('ranking-table-body');
       const banner = document.getElementById('ranking-user-banner');
-      if (!tbody || !banner) return;
+      const tbody = document.getElementById('ranking-table-body');
+      if (!banner || !tbody) return;
 
-      const curUid = currentUser?.uid || 'local_guest';
-      const curCase = getCase();
-
-      if (isGoogleSignedIn) {
+      if (isGoogleSignedIn && currentUser) {
         banner.innerHTML = `
-          <div>Twój nick w rankingu: <strong class="text-amber-400 font-mono-tech">${escapeHtml(currentNickname || 'Nie ustawiono')}</strong></div>
+          <div>Twój nick w rankingu: <strong class="text-amber-400">${escapeHtml(currentNickname || 'Nieustawiony')}</strong></div>
           <button type="button" onclick="openNicknameModal()" class="px-3 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs text-slate-200 cursor-pointer">Zmień nick</button>
         `;
       } else {
         banner.innerHTML = `
-          <div class="text-slate-400">Grasz jako <strong class="text-slate-200">Gość</strong>. Zaloguj się przez Google i wybierz nick, aby zapisać wynik w globalnym rankingu.</div>
-          <button type="button" onclick="openAuthModal()" class="px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs cursor-pointer">Zaloguj przez Google</button>
+          <div class="text-slate-400">Grasz jako <strong>Gość</strong>. Zaloguj się przez Google, aby zapisywać swoje wyniki w tabeli.</div>
+          <button type="button" onclick="openAuthModal()" class="px-3 py-1 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs cursor-pointer">Zaloguj przez Google</button>
         `;
       }
 
       let rows = [];
       if (rankingMode === 'global') {
         rows = leaderboardEntries
-          .filter((e) => (e.solvedCount || 0) > 0)
           .map((e) => ({
             uid: e.uid,
             nickname: e.nickname,
-            solvedCount: e.solvedCount || 0,
-            score: e.totalScore || 0,
+            casesCount: e.casesCount || 1,
+            points: e.totalPoints || 0,
             time: e.totalTime || 0,
-            rank: e.bestRank || 'Śledczy'
-          }));
+            rank: e.rank || 'Komisarz'
+          }))
+          .sort((a, b) => b.points - a.points || a.time - b.time);
       } else {
         rows = leaderboardEntries
-          .filter((e) => e.cases && e.cases[curCase.id])
+          .filter((e) => e.casesSolved && e.casesSolved[activeCaseId])
           .map((e) => {
-            const cr = e.cases[curCase.id];
+            const cs = e.casesSolved[activeCaseId];
             return {
               uid: e.uid,
               nickname: e.nickname,
-              solvedCount: 1,
-              score: cr.score || 0,
-              time: cr.time || 0,
-              rank: cr.rank || 'Śledczy'
+              casesCount: 1,
+              points: cs.points || 0,
+              time: cs.time || 0,
+              rank: cs.rank || 'Komisarz'
             };
-          });
+          })
+          .sort((a, b) => b.points - a.points || a.time - b.time);
       }
 
-      rows.sort((a, b) => (b.score - a.score) || (a.time - b.time));
-
-      if (rows.length === 0) {
+      if (!rows.length) {
         tbody.innerHTML = `
           <tr>
-            <td colspan="6" class="py-8 px-4 text-center text-slate-500 font-mono-tech text-xs">
-              ${rankingMode === 'case'
-                ? `Brak zapisanych wyników dla sprawy „${escapeHtml(curCase.title)}”. Rozwiąż ją jako pierwszy!`
-                : 'Brak zapisanych wyników w rankingu. Rozwiąż pierwszą sprawę i złóż Akt Oskarżenia!'}
+            <td colspan="6" class="py-8 px-4 text-center text-xs sm:text-sm text-slate-500">
+              Brak zapisanych wyników w tej kategorii. Rozwiąż sprawę i złóż Akt Oskarżenia jako pierwszy!
             </td>
           </tr>
         `;
         return;
       }
 
-      tbody.innerHTML = rows.map((r, idx) => {
-        const place = idx + 1;
-        const medal = place === 1 ? '🥇' : place === 2 ? '🥈' : place === 3 ? '🥉' : `#${place}`;
-        const isMe = r.uid === curUid;
-        return `
-          <tr class="${isMe ? 'bg-amber-500/10' : 'hover:bg-slate-900/50'} transition">
-            <td class="py-3 px-4 font-mono-tech font-bold ${place <= 3 ? 'text-amber-400' : 'text-slate-400'}">${medal}</td>
-            <td class="py-3 px-4 font-bold text-white">
-              ${escapeHtml(r.nickname)}
-              ${isMe ? '<span class="ml-1.5 px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 text-[10px] font-mono-tech">TY</span>' : ''}
-            </td>
-            <td class="py-3 px-4 text-center font-mono-tech text-slate-300">${r.solvedCount}</td>
-            <td class="py-3 px-4 text-right font-mono-tech font-bold text-emerald-400">${r.score} pkt</td>
-            <td class="py-3 px-4 text-right font-mono-tech text-slate-300">${formatDurationShort(r.time)}</td>
-            <td class="py-3 px-4 hidden sm:table-cell text-xs text-slate-400">${escapeHtml(r.rank)}</td>
-          </tr>
-        `;
-      }).join('');
+      tbody.innerHTML = rows
+        .map((r, idx) => {
+          const isMe = currentUser && r.uid === currentUser.uid;
+          const medal = idx === 0 ? '🥇' : idx === 1 ? '🥈' : idx === 2 ? '🥉' : `${idx + 1}.`;
+          return `
+            <tr class="${isMe ? 'bg-amber-500/10' : 'hover:bg-slate-900/50'}">
+              <td class="py-3 px-4 font-mono-tech font-bold text-amber-400">${medal}</td>
+              <td class="py-3 px-4 font-semibold ${isMe ? 'text-amber-300' : 'text-slate-100'}">${escapeHtml(r.nickname)} ${isMe ? '<span class="text-[10px] font-mono-tech text-amber-400">(TY)</span>' : ''}</td>
+              <td class="py-3 px-4 text-center font-mono-tech text-slate-300">${r.casesCount}</td>
+              <td class="py-3 px-4 text-right font-mono-tech font-bold text-emerald-400">${r.points}</td>
+              <td class="py-3 px-4 text-right font-mono-tech text-slate-300">${formatTime(r.time)}</td>
+              <td class="py-3 px-4 hidden sm:table-cell text-xs text-slate-400">${escapeHtml(r.rank)}</td>
+            </tr>
+          `;
+        })
+        .join('');
     }
 
+    // =========================================================================
+    // 16. SYSTEM PODPOWIEDZI I RESETU
+    // =========================================================================
     function getCurrentHintStage() {
       const c = getCase();
       const st = getState();
-      const stages = c.hints || [];
-      if (stages.length === 0) {
-        return [
-          'Przejrzyj dokładnie akta sprawy i zwróć uwagę na wyróżnione tropy.',
-          'Sprawdź znalezione numery, nazwiska i nazwy firm w Bazie Policyjnej.',
-          'Połącz sprzeczności w Detektorze i złóż Akt Oskarżenia.'
-        ];
-      }
-      if (stages.length === 1) return stages[0];
       const totalDb = (c.database || []).length;
       const totalBt = (c.contradictions?.pairs || []).length;
-      if (totalDb > 0 && st.dbFoundIds.length < Math.min(3, totalDb)) {
-        return stages[0];
-      }
-      if (totalBt > 0 && st.breakthroughIds.length < totalBt) {
-        return stages[Math.min(1, stages.length - 1)];
-      }
-      return stages[stages.length - 1];
+      if (st.dbFoundIds.length < Math.min(3, totalDb)) return 0;
+      if (st.breakthroughIds.length < totalBt) return 1;
+      return 2;
     }
 
     function openHintModal() {
       currentHintLevel = 1;
-      getState().hintsUsed += 1;
+      const st = getState();
+      st.hintsUsed = (st.hintsUsed || 0) + 1;
       saveState();
-      renderHintModal();
+      renderHintContent();
       openModal('modal-hint');
     }
 
-    function revealNextHintLevel() {
-      if (currentHintLevel < 3) {
-        currentHintLevel += 1;
-        getState().hintsUsed += 1;
-        saveState();
-        renderHintModal();
-      }
+    function renderHintContent() {
+      const c = getCase();
+      const hintsMatrix = c.hints || CASE_01_DATA.hints;
+      const stage = Math.min(getCurrentHintStage(), hintsMatrix.length - 1);
+      const stageHints = hintsMatrix[stage] || ['Przejrzyj dokładnie akta i bazę policyjną.'];
+      const contentEl = document.getElementById('hint-content');
+      const labelEl = document.getElementById('hint-level-label');
+      const btnMore = document.getElementById('btn-more-hint');
+      if (!contentEl) return;
+
+      const shown = stageHints.slice(0, currentHintLevel);
+      contentEl.innerHTML = shown
+        .map((h, i) => `
+          <div class="p-3.5 rounded-xl bg-[#0b0f17] border border-slate-800">
+            <div class="text-[10px] font-mono-tech text-amber-400 uppercase mb-1">POZIOM ${i + 1}</div>
+            <div class="text-xs sm:text-sm text-slate-200 leading-relaxed">${escapeHtml(h)}</div>
+          </div>
+        `)
+        .join('');
+
+      if (labelEl) labelEl.textContent = `Poziom ${Math.min(currentHintLevel, stageHints.length)} z ${stageHints.length}`;
+      if (btnMore) btnMore.classList.toggle('hidden', currentHintLevel >= stageHints.length);
     }
 
-    function renderHintModal() {
-      const stage = getCurrentHintStage();
-      const content = document.getElementById('hint-content');
-      const lbl = document.getElementById('hint-level-label');
-      const btn = document.getElementById('btn-more-hint');
-      if (!content) return;
-      let html = '';
-      for (let i = 0; i < currentHintLevel; i++) {
-        if (stage[i]) {
-          html += `<div class="p-3 rounded-xl bg-[#0b0f17] border border-slate-800"><span class="text-[10px] font-mono-tech text-amber-400 block mb-1">POZIOM ${i + 1}</span>${escapeHtml(stage[i])}</div>`;
-        }
-      }
-      content.innerHTML = html;
-      if (lbl) lbl.textContent = `Poziom ${currentHintLevel} z 3`;
-      if (btn) btn.classList.toggle('hidden', currentHintLevel >= 3);
+    function revealNextHintLevel() {
+      currentHintLevel++;
+      const st = getState();
+      st.hintsUsed = (st.hintsUsed || 0) + 1;
+      saveState();
+      renderHintContent();
     }
 
     function openResetModal() {
@@ -3674,127 +3194,602 @@
 
     function confirmResetCase() {
       stopTTS();
+      const c = getCase();
+      stateByCase[activeCaseId] = createInitialStateForCase(c);
       spokenGreetings.clear();
-      stateByCase[activeCaseId] = createInitialStateForCase(getCase());
       saveState();
-      const notesEl = document.getElementById('investigator-notes');
-      if (notesEl) notesEl.value = '';
-      const resBox = document.getElementById('indictment-result');
-      if (resBox) resBox.classList.add('hidden');
       closeModal('modal-reset');
       closeModal('modal-victory');
       renderAll();
-      switchTab('docs');
-      showToast('Zresetowano bieżącą sprawę.', 'amber');
+      showToast('Sprawa została zresetowana.', 'amber');
     }
 
-    function openModal(id) {
-      const m = document.getElementById(id);
-      if (m) {
-        m.classList.remove('hidden');
-        m.classList.add('flex');
+    // =========================================================================
+    // 17. PANEL ADMINA: LOGOWANIE, IMPORTER CSV I OBSADA GŁOSOWA
+    // =========================================================================
+    function openAdminModal() {
+      if (isAdminLoggedIn) {
+        renderAdminPanel();
+        openModal('modal-admin-panel');
+      } else {
+        const err = document.getElementById('admin-login-error');
+        if (err) err.classList.add('hidden');
+        openModal('modal-admin-login');
       }
     }
 
-    function closeModal(id) {
-      const m = document.getElementById(id);
-      if (m) {
-        m.classList.add('hidden');
-        m.classList.remove('flex');
+    function handleAdminLogin(e) {
+      e.preventDefault();
+      const u = (document.getElementById('admin-user-input')?.value || '').trim();
+      const p = (document.getElementById('admin-pass-input')?.value || '').trim();
+      const err = document.getElementById('admin-login-error');
+      if (u === ADMIN_CREDENTIALS.user && p === ADMIN_CREDENTIALS.pass) {
+        isAdminLoggedIn = true;
+        closeModal('modal-admin-login');
+        renderAdminPanel();
+        openModal('modal-admin-panel');
+        showToast('Zalogowano do Panelu Administratora.', 'emerald');
+      } else if (err) {
+        err.textContent = 'Nieprawidłowy login lub hasło administratora.';
+        err.classList.remove('hidden');
       }
     }
 
-    function showToast(msg, tone = 'amber') {
-      const container = document.getElementById('toast-container');
-      if (!container) return;
-      const el = document.createElement('div');
-      const styles = tone === 'emerald'
-        ? 'bg-emerald-950/95 border-emerald-500/60 text-emerald-200'
-        : 'bg-amber-950/95 border-amber-500/60 text-amber-200';
-      el.className = `pointer-events-auto px-4 py-3 rounded-xl border text-xs sm:text-sm font-medium shadow-xl animate-fade-in ${styles}`;
-      el.textContent = msg;
-      container.appendChild(el);
-      setTimeout(() => {
-        el.style.opacity = '0';
-        el.style.transition = 'opacity 0.25s ease';
-        setTimeout(() => el.remove(), 260);
-      }, 3600);
+    function logoutAdmin() {
+      isAdminLoggedIn = false;
+      closeModal('modal-admin-panel');
+      showToast('Wylogowano z Panelu Administratora.', 'amber');
     }
 
-    function escapeHtml(str) {
-      return String(str ?? '')
-        .replace(/&/g, '&amp;')
-        .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;')
-        .replace(/"/g, '&quot;')
-        .replace(/'/g, '&#39;');
+    function saveAdminGeminiKey() {
+      const inp = document.getElementById('admin-gemini-key');
+      const val = (inp?.value || '').trim();
+      customGeminiApiKey = val;
+      try {
+        if (val) localStorage.setItem('archiwum_gemini_key', val);
+        else localStorage.removeItem('archiwum_gemini_key');
+      } catch (e) {}
+      showToast(val ? 'Klucz Gemini API zapisany lokalnie.' : 'Usunięto klucz Gemini API.', 'sky');
     }
 
+    function renderAdminPanel() {
+      const keyInp = document.getElementById('admin-gemini-key');
+      if (keyInp) keyInp.value = getEffectiveGeminiKey();
+      renderAdminCasesList();
+      renderAdminVoiceEditor();
+    }
+
+    function renderAdminCasesList() {
+      const listEl = document.getElementById('admin-cases-list');
+      if (!listEl) return;
+      const entries = Object.values(casesMap);
+      listEl.innerHTML = entries
+        .map((c) => `
+          <div class="flex items-center justify-between gap-3 p-3 rounded-lg bg-slate-900/70 border border-slate-800">
+            <div class="min-w-0">
+              <div class="text-xs sm:text-sm font-bold text-slate-100 truncate">${escapeHtml(c.title)}</div>
+              <div class="text-[10px] font-mono-tech text-slate-400">ID: ${escapeHtml(c.id)} • Akta: ${Object.keys(c.documents || {}).length} • Podejrzani: ${Object.keys(c.suspects || {}).length}</div>
+            </div>
+            <div class="flex items-center gap-2 shrink-0">
+              <button type="button" onclick="switchCase('${escapeHtml(c.id)}'); closeModal('modal-admin-panel'); if (!hasEnteredGame) enterGame();" class="px-2.5 py-1 rounded bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 text-amber-300 text-xs font-semibold cursor-pointer">Otwórz</button>
+              ${!c.builtIn ? `<button type="button" onclick="deleteCustomCase('${escapeHtml(c.id)}')" class="px-2.5 py-1 rounded bg-red-950/60 hover:bg-red-900 border border-red-500/40 text-red-200 text-xs cursor-pointer">Usuń</button>` : '<span class="text-[10px] font-mono-tech text-slate-500">Wbudowana</span>'}
+            </div>
+          </div>
+        `)
+        .join('');
+    }
+
+    async function deleteCustomCase(caseId) {
+      if (!casesMap[caseId] || casesMap[caseId].builtIn) return;
+      delete casesMap[caseId];
+      if (activeCaseId === caseId) activeCaseId = 'case_01';
+      if (db) {
+        try {
+          await deleteDoc(doc(db, 'artifacts', appId, 'public', 'data', 'cases', caseId));
+        } catch (e) {}
+      }
+      renderCaseSelector();
+      renderAdminCasesList();
+      renderAdminVoiceEditor();
+      showToast(`Usunięto sprawę ${caseId}.`, 'amber');
+    }
+
+    function setAdminVoiceCase(caseId) {
+      adminVoiceCaseId = caseId;
+      renderAdminVoiceEditor();
+    }
+
+    function buildVoiceOptionsHtml(selectedId) {
+      return `
+        <optgroup label="Głosy męskie">
+          ${VOICE_CATALOG.male.map((v) => `<option value="${v.id}" ${v.id === selectedId ? 'selected' : ''}>♂ ${escapeHtml(v.label)}</option>`).join('')}
+        </optgroup>
+        <optgroup label="Głosy damskie">
+          ${VOICE_CATALOG.female.map((v) => `<option value="${v.id}" ${v.id === selectedId ? 'selected' : ''}>♀ ${escapeHtml(v.label)}</option>`).join('')}
+        </optgroup>
+      `;
+    }
+
+    function renderAdminVoiceEditor() {
+      const sel = document.getElementById('admin-voice-case-select');
+      const editor = document.getElementById('admin-voice-editor');
+      if (!sel || !editor) return;
+
+      const entries = Object.values(casesMap);
+      if (!casesMap[adminVoiceCaseId]) adminVoiceCaseId = entries[0]?.id || 'case_01';
+
+      sel.innerHTML = entries
+        .map((c) => `<option value="${escapeHtml(c.id)}" ${c.id === adminVoiceCaseId ? 'selected' : ''}>${escapeHtml(c.title)}</option>`)
+        .join('');
+
+      const targetCase = casesMap[adminVoiceCaseId];
+      const suspects = Object.values(targetCase?.suspects || {});
+
+      editor.innerHTML = `
+        <div class="p-3 rounded-lg bg-slate-900/70 border border-amber-500/30 flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <div class="text-xs font-bold text-amber-300">Detektyw / Śledczy (Gracz)</div>
+            <div class="text-[11px] text-slate-400">Czyta Twoje pytania w przesłuchaniach oraz akta na życzenie</div>
+          </div>
+          <div class="flex items-center gap-2">
+            <select onchange="updateDetectiveVoice(this.value)" class="bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-slate-200 outline-none">
+              ${buildVoiceOptionsHtml(voiceConfigState.detectiveVoice)}
+            </select>
+            <button type="button" onclick="testVoice(voiceConfigState.detectiveVoice, 'Komenda Wojewódzka Policji. Rozpoczynamy przesłuchanie.')" class="px-2.5 py-1.5 rounded-lg bg-sky-600/30 hover:bg-sky-600/50 border border-sky-500/40 text-sky-200 text-xs cursor-pointer">🔊 Testuj</button>
+          </div>
+        </div>
+        ${suspects
+          .map((s) => {
+            const curVoice = getSuspectVoice(s, targetCase.id);
+            return `
+              <div class="p-3 rounded-lg bg-slate-900/70 border border-slate-800 flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <div class="text-xs font-bold text-white">${escapeHtml(s.name)}</div>
+                  <div class="text-[11px] text-slate-400">${escapeHtml(s.role || '')}</div>
+                </div>
+                <div class="flex items-center gap-2">
+                  <select onchange="updateSuspectVoice('${escapeHtml(targetCase.id)}', '${escapeHtml(s.id)}', this.value)" class="bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-slate-200 outline-none">
+                    ${buildVoiceOptionsHtml(curVoice)}
+                  </select>
+                  <button type="button" onclick="testVoice('${escapeHtml(curVoice)}', 'Dzień dobry inspektorze, nie mam nic do ukrycia.')" class="px-2.5 py-1.5 rounded-lg bg-sky-600/30 hover:bg-sky-600/50 border border-sky-500/40 text-sky-200 text-xs cursor-pointer">🔊 Testuj</button>
+                </div>
+              </div>
+            `;
+          })
+          .join('')}
+      `;
+    }
+
+    function updateDetectiveVoice(voiceId) {
+      voiceConfigState.detectiveVoice = voiceId;
+      try { localStorage.setItem('archiwum_voice_detective', voiceId); } catch (e) {}
+      showToast(`Zmieniono głos Detektywa na ${voiceId}.`, 'sky');
+    }
+
+    function updateSuspectVoice(caseId, suspectId, voiceId) {
+      voiceConfigState.suspectOverrides[`${caseId}:${suspectId}`] = voiceId;
+      if (casesMap[caseId]?.suspects?.[suspectId]) {
+        casesMap[caseId].suspects[suspectId].voiceName = voiceId;
+      }
+      try {
+        localStorage.setItem('archiwum_voice_overrides', JSON.stringify(voiceConfigState.suspectOverrides));
+      } catch (e) {}
+      if (db && casesMap[caseId] && !casesMap[caseId].builtIn) {
+        setDoc(doc(db, 'artifacts', appId, 'public', 'data', 'cases', caseId), {
+          payload: JSON.stringify(casesMap[caseId]),
+          updatedAt: Date.now()
+        }, { merge: true }).catch(() => {});
+      }
+      renderAdminVoiceEditor();
+      if (activeCaseId === caseId) renderInterrogation(false);
+      showToast(`Przypisano głos ${voiceId}.`, 'sky');
+    }
+
+    function testVoice(voiceId, text) {
+      playTTS(text, voiceId, '', `test:${voiceId}:${Date.now()}`);
+    }
+
+    // --- PARSER CSV SPRAW ---
+    function parseCsvRows(csvText) {
+      const rows = [];
+      let row = [];
+      let field = '';
+      let inQuotes = false;
+      const text = String(csvText || '').replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+
+      for (let i = 0; i < text.length; i++) {
+        const ch = text[i];
+        if (inQuotes) {
+          if (ch === '"' && text[i + 1] === '"') {
+            field += '"';
+            i++;
+          } else if (ch === '"') {
+            inQuotes = false;
+          } else {
+            field += ch;
+          }
+        } else {
+          if (ch === '"') {
+            inQuotes = true;
+          } else if (ch === ',') {
+            row.push(field.trim());
+            field = '';
+          } else if (ch === '\n') {
+            row.push(field.trim());
+            if (row.some((cell) => cell !== '')) rows.push(row);
+            row = [];
+            field = '';
+          } else {
+            field += ch;
+          }
+        }
+      }
+      if (field !== '' || row.length) {
+        row.push(field.trim());
+        if (row.some((cell) => cell !== '')) rows.push(row);
+      }
+      return rows;
+    }
+
+    function formatDocMarkup(raw) {
+      const lines = String(raw || '').split('\\n');
+      let html = '';
+      let inList = false;
+      for (const line of lines) {
+        const t = line.trim();
+        if (!t) continue;
+        const formatted = escapeHtml(t)
+          .replace(/\[\[([^\]]+)\]\]/g, '<span class="clue-tag">$1</span>')
+          .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+
+        if (t.startsWith('- ')) {
+          if (!inList) { html += '<ul class="list-disc pl-5 space-y-1.5 mb-3 text-slate-300">'; inList = true; }
+          html += `<li>${formatted.slice(2)}</li>`;
+        } else {
+          if (inList) { html += '</ul>'; inList = false; }
+          if (t.startsWith('> ')) {
+            html += `<p class="mb-3 italic text-slate-300 border-l-2 border-amber-500/60 pl-3">${formatted.slice(2)}</p>`;
+          } else if (t.startsWith('[LOG]')) {
+            html += `<div class="bg-[#0b0f17] border border-slate-800 rounded-lg p-3 font-mono-tech text-xs text-amber-300 mb-3">${formatted.slice(5).trim()}</div>`;
+          } else {
+            html += `<p class="mb-3">${formatted}</p>`;
+          }
+        }
+      }
+      if (inList) html += '</ul>';
+      return html;
+    }
+
+    function guessGenderAndVoice(name, colVal) {
+      if (colVal && colVal.includes(':')) {
+        const [g, v] = colVal.split(':');
+        return { gender: g === 'female' ? 'female' : 'male', voiceName: v || (g === 'female' ? 'Vindemiatrix' : 'Orus') };
+      }
+      const firstName = String(name || '').trim().split(/\s+/)[0].toLowerCase();
+      const isFemale = firstName.endsWith('a') && !['kuba', 'barnaba'].includes(firstName);
+      return {
+        gender: isFemale ? 'female' : 'male',
+        voiceName: isFemale ? 'Vindemiatrix' : 'Orus'
+      };
+    }
+
+    function parseCaseFromCsv(csvText) {
+      const rows = parseCsvRows(csvText);
+      if (rows.length < 2) throw new Error('Plik CSV jest pusty lub ma za mało wierszy.');
+
+      const startIdx = rows[0][0].toLowerCase() === 'type' ? 1 : 0;
+      const newCase = {
+        id: `case_${Date.now()}`,
+        builtIn: false,
+        title: 'NOWA SPRAWA Z CSV',
+        subtitle: '',
+        initialDocs: [],
+        victorySummary: 'Akt oskarżenia zatwierdzony! Sprawa została rozwiązana.',
+        documents: {},
+        database: [],
+        suspects: {},
+        contradictions: { statements: [], evidences: [], pairs: [] },
+        indictment: [],
+        hints: [[], [], []],
+        timeline: null
+      };
+
+      for (let i = startIdx; i < rows.length; i++) {
+        const r = rows[i];
+        const type = (r[0] || '').toUpperCase();
+        const id = r[1] || '';
+        const title = r[2] || '';
+        const c1 = r[3] || '';
+        const c2 = r[4] || '';
+        const c3 = r[5] || '';
+        const c4 = r[6] || '';
+        const c5 = r[7] || '';
+        const c6 = r[8] || '';
+        const content = r[9] || '';
+
+        if (type === 'META') {
+          if (id) newCase.id = id;
+          if (title) newCase.title = title;
+          if (c1) newCase.subtitle = c1;
+          if (content) newCase.victorySummary = content;
+        } else if (type === 'DOC') {
+          const isInitial = c4.toLowerCase() === 'true' || c4 === '1' || c4.toLowerCase() === 'tak';
+          newCase.documents[id] = {
+            id,
+            code: c1 || id.toUpperCase(),
+            category: c2 || 'DOKUMENT',
+            date: c3 || '',
+            title,
+            summary: c5 || '',
+            content: formatDocMarkup(content)
+          };
+          if (isInitial) newCase.initialDocs.push(id);
+        } else if (type === 'DB') {
+          newCase.database.push({
+            id: id || `db_${i}`,
+            module: (c1 || 'OSOBY').toUpperCase(),
+            keywords: c2.split('|').map((k) => k.trim()).filter(Boolean),
+            title,
+            summary: content || c4 || '',
+            unlocksDoc: c3 || null
+          });
+        } else if (type === 'SUSPECT') {
+          const gv = guessGenderAndVoice(title, c5);
+          const sugg = (c4 || '').split('|').filter(Boolean).map((item) => {
+            const [qText, reqDoc] = item.split('@');
+            return {
+              text: qText.trim(),
+              requiresDoc: reqDoc ? reqDoc.trim() : null,
+              confront: qText.trim().startsWith('⚡')
+            };
+          });
+          newCase.suspects[id] = {
+            id,
+            name: title,
+            role: c1,
+            initials: title.split(/\s+/).map((w) => w[0]).join('').slice(0, 2).toUpperCase() || '??',
+            gender: gv.gender,
+            voiceName: gv.voiceName,
+            voiceStyle: c6 || '',
+            avatarBg: gv.gender === 'female' ? 'bg-pink-500/20 border-pink-500/50 text-pink-300' : 'bg-sky-500/20 border-sky-500/50 text-sky-300',
+            requiresDoc: c2 || null,
+            greeting: c3 || 'Słucham, panie inspektorze.',
+            systemPrompt: content || `Wcielasz się w ${title} (${c1}). Odpowiadaj po polsku w 2-4 zdaniach.`,
+            suggestedQuestions: sugg
+          };
+        } else if (type === 'STATEMENT') {
+          newCase.contradictions.statements.push({ id, docId: c1 || null, label: title || content });
+        } else if (type === 'EVIDENCE') {
+          newCase.contradictions.evidences.push({ id, docId: c1 || null, label: title || content });
+        } else if (type === 'PAIR') {
+          newCase.contradictions.pairs.push({
+            id,
+            statementId: c1,
+            evidenceId: c2,
+            title,
+            unlocksDoc: c3 || null,
+            desc: content
+          });
+        } else if (type === 'INDICTMENT') {
+          const opts = (c2 || '').split('|').filter(Boolean).map((pair) => {
+            const [val, lbl] = pair.split('=');
+            return { value: (val || '').trim(), label: (lbl || val || '').trim() };
+          });
+          newCase.indictment.push({ id, label: title, correct: c1, options: opts });
+        } else if (type === 'HINT') {
+          const stageIdx = Math.max(0, Math.min(2, (parseInt(c1, 10) || 1) - 1));
+          if (content || title) newCase.hints[stageIdx].push(content || title);
+        } else if (type === 'TIMELINE_META') {
+          newCase.timeline = {
+            subtitle: title || 'REKONSTRUKCJA ZDARZEŃ',
+            startTime: c1 || '18:00',
+            endTime: c2 || '23:30',
+            labels: (c3 || '18:00|19:00|20:00|21:00|22:00|23:00|23:30').split('|'),
+            correctionBreakthroughId: c4 || null,
+            correctionOffsetMinutes: parseInt(c5, 10) || 0,
+            correctionTitle: 'Korekta czasu',
+            correctionRawLabel: 'Zapis surowy',
+            correctionActiveLabel: 'Czas skorygowany',
+            track1Title: 'TOR 1: MONITORING / ZAPISY',
+            track2Title: 'TOR 2: FAKTY I ALIBI',
+            track2Sub: '',
+            track3Title: 'TOR 3: LOGI CYFROWE / BTS',
+            track3EmptyText: 'Brak odblokowanych logów cyfrowych.',
+            events: []
+          };
+        } else if (type === 'TIMELINE') {
+          if (!newCase.timeline) {
+            newCase.timeline = {
+              subtitle: 'REKONSTRUKCJA ZDARZEŃ',
+              startTime: '18:00',
+              endTime: '23:30',
+              labels: ['18:00', '19:00', '20:00', '21:00', '22:00', '23:00', '23:30'],
+              correctionOffsetMinutes: 0,
+              track1Title: 'TOR 1', track2Title: 'TOR 2', track3Title: 'TOR 3',
+              events: []
+            };
+          }
+          newCase.timeline.events.push({
+            track: parseInt(c1, 10) || 1,
+            label: title,
+            startTime: c2 || '19:00',
+            endTime: c3 || '20:00',
+            color: c4 || 'sky',
+            requiresDoc: c5 || null,
+            applyCorrection: c6.toLowerCase() === 'true' || c6 === '1'
+          });
+        }
+      }
+
+      if (!Object.keys(newCase.documents).length) {
+        throw new Error('Brak wierszy DOC w pliku CSV.');
+      }
+      if (!newCase.initialDocs.length) {
+        newCase.initialDocs.push(Object.keys(newCase.documents)[0]);
+      }
+      if (newCase.hints.every((arr) => !arr.length)) {
+        newCase.hints = CASE_01_DATA.hints;
+      }
+      return newCase;
+    }
+
+    function handleCsvFileUpload(e) {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = (ev) => {
+        const ta = document.getElementById('admin-csv-textarea');
+        if (ta) ta.value = String(ev.target?.result || '');
+      };
+      reader.readAsText(file, 'UTF-8');
+    }
+
+    async function importCaseFromTextarea() {
+      const ta = document.getElementById('admin-csv-textarea');
+      const fb = document.getElementById('admin-import-feedback');
+      const raw = (ta?.value || '').trim();
+      if (!raw || !fb) return;
+
+      try {
+        const parsed = parseCaseFromCsv(raw);
+        casesMap[parsed.id] = parsed;
+        if (db) {
+          await setDoc(doc(db, 'artifacts', appId, 'public', 'data', 'cases', parsed.id), {
+            payload: JSON.stringify(parsed),
+            updatedAt: Date.now()
+          });
+        }
+        renderCaseSelector();
+        renderAdminCasesList();
+        renderAdminVoiceEditor();
+        fb.className = 'rounded-lg p-3 text-xs bg-emerald-950/40 border border-emerald-500/40 text-emerald-300';
+        fb.textContent = `Pomyślnie zaimportowano sprawę „${parsed.title}” (${Object.keys(parsed.documents).length} dokumentów).`;
+        fb.classList.remove('hidden');
+        showToast(`Dodano sprawę: ${parsed.title}`, 'emerald');
+      } catch (err) {
+        fb.className = 'rounded-lg p-3 text-xs bg-red-950/40 border border-red-500/40 text-red-300';
+        fb.textContent = `Błąd importu CSV: ${err.message}`;
+        fb.classList.remove('hidden');
+      }
+    }
+
+    function downloadCsvTemplate() {
+      const sample = [
+        'type,id,title,col1,col2,col3,col4,col5,col6,content',
+        'META,case_02,"SPRAWA #02: NOCNA ZMIANA","Włamanie w magazynie na Franowie",,,,,,Sprawca został zatrzymany na podstawie logów kart dostępu.',
+        'DOC,doc_01,"Raport z miejsca zdarzenia",AKT-01,RAPORT,"12.11, 07:30",true,"Opis miejsca zdarzenia",,"Zabezpieczono ślady przy [[bramie nr 4]].\\n- Brak śladów wyważenia zamka.\\n> Podejrzany użył karty pracowniczej."',
+        'DOC,doc_02,"Logi karty dostępu #441",AKT-02,LOGI,"11.11, 23:12",false,"Karta kierownika zmiany",,"[LOG] 23:12:04 WEJŚCIE – Karta #441 (Jan Kowalski)"',
+        'DB,db_01,"Karta dostępu #441",OSOBY,"441|brama4|kowalski",doc_02,,,,"Karta przypisana do Jana Kowalskiego."',
+        'SUSPECT,jan,"Jan Kowalski","Kierownik zmiany",,"Nie było mnie wtedy w magazynie.","Gdzie był Pan o 23:12?|⚡ Dlaczego Pańska karta otworzyła bramę nr 4?@doc_02",male:Orus,"nerwowym głosem","Wcielasz się w Jana Kowalskiego..."',
+        'STATEMENT,st_1,"Jan twierdzi, że o 23:00 był już w domu.",doc_01,,,,,,,',
+        'EVIDENCE,ev_1,"Logi karty #441 potwierdzają wejście o 23:12.",doc_02,,,,,,,',
+        'PAIR,bt_1,"Przełom #1: Obalone alibi Jana",st_1,ev_1,,,,,"Karta Jana otworzyła bramę nr 4 dokładnie o 23:12."',
+        'INDICTMENT,q1,"1. Kto stoi za włamaniem?",jan,"jan=Jan Kowalski|anna=Anna Nowak",,,,," "',
+        'HINT,h1,,1,,,,,,"Sprawdź w Bazie Policyjnej trop: brama 4 lub 441."'
+      ].join('\n');
+
+      const blob = new Blob([sample], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'szablon_sprawy_archiwum.csv';
+      a.click();
+      URL.revokeObjectURL(url);
+    }
+
+    // =========================================================================
+    // 18. RENDEROWANIE CAŁOŚCI I INICJALIZACJA APLIKACJI
+    // =========================================================================
     function renderAll() {
+      renderCaseSelector();
       updateHeaderStats();
-      updateTimerUI();
-      renderDocList();
-      renderDocViewer();
-      renderDatabaseMeta();
-      renderInterrogation();
-      renderDetector();
-      renderTimeline();
-      renderIndictmentForm();
-      renderRanking();
+      updateAutoSpeakButton();
+      switchTab(getState().activeTab || 'docs');
     }
 
-    // =========================================================================
-    // 10. INICJALIZACJA APLIKACJI
-    // =========================================================================
     function initApp() {
       try {
+        try {
+          const savedAuto = localStorage.getItem('archiwum_autospeak');
+          if (savedAuto !== null) voiceConfigState.autoSpeak = savedAuto === '1';
+          const savedDet = localStorage.getItem('archiwum_voice_detective');
+          if (savedDet) voiceConfigState.detectiveVoice = savedDet;
+          const savedOv = localStorage.getItem('archiwum_voice_overrides');
+          if (savedOv) voiceConfigState.suspectOverrides = JSON.parse(savedOv);
+        } catch (e) {}
+
         loadLocalState(activeCaseId);
-        renderCaseSelector();
-        updateGlobalAutoSpeakBtn();
+        updateAutoSpeakButton();
+
         const notesEl = document.getElementById('investigator-notes');
         if (notesEl) {
-          notesEl.value = getState().notes || '';
-          notesEl.addEventListener('input', (e) => {
-            getState().notes = e.target.value;
+          notesEl.addEventListener('input', () => {
+            const st = getState();
+            st.notes = notesEl.value;
             saveState();
             const status = document.getElementById('notes-status');
             if (status) {
-              status.textContent = 'Zapisywanie...';
-              setTimeout(() => { status.textContent = db ? 'Zapisano w chmurze' : 'Zapisano lokalnie'; }, 400);
+              status.textContent = 'Zapisano';
+              setTimeout(() => { status.textContent = 'Autozapis aktywny'; }, 1200);
             }
           });
         }
 
-        renderAll();
-        switchTab('docs');
+        startTimer();
         initFirebase();
-
-        if (timerInterval) clearInterval(timerInterval);
-        timerInterval = setInterval(() => {
-          const st = getState();
-          if (hasEnteredGame && !st.solved) {
-            st.elapsedSeconds += 1;
-            updateTimerUI();
-            if (st.elapsedSeconds % 15 === 0) saveState();
-          }
-        }, 1000);
       } catch (err) {
         console.error('Błąd inicjalizacji aplikacji:', err);
       }
     }
 
     Object.assign(window, {
-      enterGame, enterAsGuest, showLoginScreen, openNicknameModal, handleNicknameSubmit,
-      switchCase, switchTab, openDoc, setDbFilter, handleDatabaseSearch, openDocFromDb,
-      searchFromHistory, selectSuspect, setAttachedDoc, askSuggestedQuestion,
-      handleInterrogationSubmit, clearSuspectChat, selectStatement, selectEvidence,
-      verifyContradiction, toggleCctvCorrection, submitIndictment, setRankingMode, openHintModal,
-      revealNextHintLevel, openResetModal, confirmResetCase, closeModal,
-      openAuthModal, handleGoogleSignIn, handleGoogleSignOut,
-      openAdminModal, handleAdminLogin, logoutAdmin, saveAdminGeminiKey,
-      handleCsvFileUpload, importCaseFromTextarea, deleteImportedCase, downloadCsvTemplate,
-      setAdminVoiceCase, setDetectiveVoice, setSuspectVoice, toggleAutoSpeak,
-      speakGreeting, speakChatMsg, speakCurrentDoc, stopTTS, testVoice
+      enterGame,
+      enterAsGuest,
+      openNicknameModal,
+      handleNicknameSubmit,
+      openAuthModal,
+      handleGoogleSignIn,
+      handleGoogleSignInRedirect,
+      handleGoogleSignOut,
+      openAdminModal,
+      handleAdminLogin,
+      logoutAdmin,
+      saveAdminGeminiKey,
+      handleCsvFileUpload,
+      importCaseFromTextarea,
+      downloadCsvTemplate,
+      deleteCustomCase,
+      setAdminVoiceCase,
+      updateDetectiveVoice,
+      updateSuspectVoice,
+      testVoice,
+      voiceConfigState,
+      switchCase,
+      switchTab,
+      openDoc,
+      speakDocText,
+      setDbFilter,
+      searchFromHistory,
+      handleDatabaseSearch,
+      selectSuspect,
+      setAttachedDoc,
+      clearInterrogationChat,
+      askSuggestedQuestion,
+      handleInterrogationSubmit,
+      speakMessage,
+      stopTTS,
+      toggleAutoSpeak,
+      selectStatement,
+      selectEvidence,
+      verifyContradiction,
+      toggleCctvCorrection,
+      submitIndictment,
+      setRankingMode,
+      openHintModal,
+      revealNextHintLevel,
+      openResetModal,
+      confirmResetCase,
+      closeModal
     });
 
     if (document.readyState === 'loading') {
