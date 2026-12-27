@@ -729,6 +729,8 @@
       signInWithCustomToken,
       GoogleAuthProvider,
       signInWithPopup,
+      signInWithRedirect,
+      getRedirectResult,
       signOut,
       onAuthStateChanged
     } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
@@ -1453,6 +1455,32 @@
         auth = getAuth(app);
         db = getFirestore(app);
 
+        // Obsługa powrotu z logowania Google przez przekierowanie (fallback dla zablokowanego popupa)
+        let returnedFromRedirect = false;
+        try {
+          const redirectRes = await getRedirectResult(auth);
+          if (redirectRes && redirectRes.user) {
+            returnedFromRedirect = true;
+            currentUser = redirectRes.user;
+            isGoogleSignedIn = !redirectRes.user.isAnonymous;
+            const existingNick = await loadUserNickname(redirectRes.user);
+            updateAuthUI();
+            if (!existingNick) {
+              openNicknameModal(redirectRes.user?.displayName?.split(' ')[0] || '');
+            } else {
+              enterGame();
+              showToast(`Zalogowano pomyślnie jako ${existingNick}!`, 'emerald');
+            }
+          }
+        } catch (redirErr) {
+          console.error('Błąd powrotu z logowania Google:', redirErr);
+          const errBox = document.getElementById('login-screen-error');
+          if (errBox) {
+            errBox.textContent = formatFirebaseAuthError(redirErr);
+            errBox.classList.remove('hidden');
+          }
+        }
+
         onAuthStateChanged(auth, async (user) => {
           currentUser = user;
           isGoogleSignedIn = Boolean(user && !user.isAnonymous);
@@ -1470,10 +1498,16 @@
           }
         });
 
-        if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
-          await signInWithCustomToken(auth, __initial_auth_token);
-        } else {
-          await signInAnonymously(auth);
+        if (!returnedFromRedirect && !auth.currentUser) {
+          try {
+            if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
+              await signInWithCustomToken(auth, __initial_auth_token);
+            } else {
+              await signInAnonymously(auth);
+            }
+          } catch (anonErr) {
+            console.warn('Logowanie anonimowe pominięte:', anonErr?.code || anonErr);
+          }
         }
       } catch (err) {
         console.warn('Firebase offline/brak konfiguracji:', err);
@@ -1554,49 +1588,36 @@
 
     function openAuthModal() {
       const body = document.getElementById('auth-modal-body');
-      if (isGoogleSignedIn && currentUser) {
-        body.innerHTML = `
-          <div class="p-4 rounded-xl bg-emerald-950/25 border border-emerald-500/40 space-y-1">
-            <div class="text-xs font-mono-tech text-emerald-400 uppercase">ZALOGOWANO PRZEZ GOOGLE</div>
-            <div class="text-base font-bold text-white">${escapeHtml(currentNickname || currentUser.displayName || 'Śledczy')}</div>
-            <div class="text-xs text-slate-400">${escapeHtml(currentUser.email || '')}</div>
-          </div>
-          <p class="text-xs text-slate-400">Twoje postępy w sprawach, notatki oraz wyniki w rankingu są synchronizowane w chmurze.</p>
-          <button type="button" onclick="closeModal('modal-auth'); openNicknameModal();" class="w-full py-2.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-amber-300 font-semibold text-xs cursor-pointer">
-            Zmień nick w rankingu
-          </button>
-          <button type="button" onclick="handleGoogleSignOut()" class="w-full py-2.5 rounded-lg bg-slate-800 hover:bg-red-950/60 border border-slate-700 text-red-300 font-semibold text-xs cursor-pointer">
-            Wyloguj się i wróć do ekranu logowania
-          </button>
-        `;
-      } else {
-        body.innerHTML = `
-          <p class="text-xs sm:text-sm text-slate-300 leading-relaxed">
-            Zaloguj się kontem Google, aby zapisywać swoje postępy śledztwa w chmurze i kontynuować grę na dowolnym urządzeniu.
-          </p>
-          <div id="auth-error-box" class="hidden text-xs text-amber-300 bg-amber-950/40 border border-amber-500/40 rounded-lg p-3"></div>
-          <button type="button" onclick="handleGoogleSignIn('modal')" class="w-full py-3 rounded-xl bg-white hover:bg-slate-100 text-slate-900 font-bold text-sm flex items-center justify-center gap-2 cursor-pointer">
-            Zaloguj się przez Google
-          </button>
-          <button type="button" onclick="closeModal('modal-auth'); showLoginScreen();" class="w-full py-2.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold cursor-pointer">
-            Wróć do ekranu logowania
-          </button>
-        `;
+    function formatFirebaseAuthError(e) {
+      const code = e?.code || 'unknown';
+      if (code === 'auth/operation-not-allowed') {
+        return `Logowanie Google nie jest włączone w Firebase Console (Authentication → Sign-in method → Google → Enable). [${code}]`;
       }
-      openModal('modal-auth');
+      if (code === 'auth/unauthorized-domain') {
+        return `Domena „${window.location.hostname}” nie jest dodana w Firebase Console → Authentication → Settings → Authorized domains. [${code}]`;
+      }
+      if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+        return 'Zamknięto okno logowania Google przed zakończeniem. Spróbuj ponownie.';
+      }
+      if (code === 'auth/network-request-failed') {
+        return `Błąd połączenia sieciowego z serwerem Google/Firebase. Sprawdź internet lub adblocka. [${code}]`;
+      }
+      return `Błąd logowania Google (${code}): ${e?.message || 'nieznany błąd'}`;
     }
 
     async function handleGoogleSignIn(source) {
       const errBox = document.getElementById(source === 'login-screen' ? 'login-screen-error' : 'auth-error-box');
+      if (errBox) errBox.classList.add('hidden');
       if (!auth) {
         if (errBox) {
-          errBox.textContent = 'Logowanie Google wymaga wklejenia własnego obiektu firebaseConfig przed publikacją na domenie. W podglądzie kliknij „Wejdź jako Gość”.';
+          errBox.textContent = 'Brak połączenia z Firebase Auth. Sprawdź konfigurację projektu.';
           errBox.classList.remove('hidden');
         }
         return;
       }
+      const provider = new GoogleAuthProvider();
+      provider.setCustomParameters({ prompt: 'select_account' });
       try {
-        const provider = new GoogleAuthProvider();
         const result = await signInWithPopup(auth, provider);
         closeModal('modal-auth');
         const existingNick = await loadUserNickname(result.user);
@@ -1608,8 +1629,21 @@
           showToast(`Zalogowano pomyślnie jako ${existingNick}!`, 'emerald');
         }
       } catch (e) {
+        console.error('Google Sign-In error:', e);
+        if (e?.code === 'auth/popup-blocked' || e?.code === 'auth/operation-not-supported-in-this-environment') {
+          try {
+            await signInWithRedirect(auth, provider);
+            return;
+          } catch (redirErr) {
+            if (errBox) {
+              errBox.textContent = formatFirebaseAuthError(redirErr);
+              errBox.classList.remove('hidden');
+            }
+            return;
+          }
+        }
         if (errBox) {
-          errBox.textContent = 'Okno logowania Google zostało zablokowane lub wymaga autoryzowanej domeny w Firebase Console. W podglądzie kliknij „Wejdź jako Gość”.';
+          errBox.textContent = formatFirebaseAuthError(e);
           errBox.classList.remove('hidden');
         }
       }
@@ -1623,7 +1657,7 @@
       }
       try {
         await signOut(auth);
-        await signInAnonymously(auth);
+        try { await signInAnonymously(auth); } catch (e) {}
         closeModal('modal-auth');
         showLoginScreen();
         showToast('Wylogowano z konta Google.', 'amber');
