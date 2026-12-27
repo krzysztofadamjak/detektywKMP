@@ -1979,69 +1979,8 @@
       const key = cacheKey || `${voiceName}:${cleanText.slice(0, 80)}`;
       activeTtsKey = key;
 
-      if (ttsAudioCache.has(key)) {
-        const url = ttsAudioCache.get(key);
-        const audio = new Audio(url);
-        activeAudioEl = audio;
-        audio.onended = () => {
-          activeAudioEl = null;
-          activeTtsKey = null;
-          if (typeof onEnded === 'function') onEnded();
-        };
-        audio.onerror = () => {
-          activeAudioEl = null;
-          activeTtsKey = null;
-          if (typeof onEnded === 'function') onEnded();
-        };
-        audio.play().catch(() => {
-          speakWithBrowserFallback(cleanText, voiceName, onEnded);
-        });
-        return;
-      }
-
-      const apiKey = getEffectiveGeminiKey();
-      const promptText = voiceStyle
-        ? `Powiedz po polsku ${voiceStyle}: ${cleanText}`
-        : `Powiedz po polsku naturalnym głosem: ${cleanText}`;
-
-      isTtsLoading = true;
-      try {
-        const data = await callGeminiProxyOrDirect('gemini-2.5-flash-preview-tts', {
-          contents: [{ parts: [{ text: promptText }] }],
-          generationConfig: {
-            responseModalities: ['AUDIO'],
-            speechConfig: {
-              voiceConfig: {
-                prebuiltVoiceConfig: { voiceName }
-              }
-            }
-          }
-        });
-        const inlineData = data?.candidates?.[0]?.content?.parts?.[0]?.inlineData;
-        if (!inlineData || !inlineData.data) throw new Error('Brak audio w odpowiedzi TTS');
-        const wavUrl = pcmBase64ToWavUrl(inlineData.data, 24000);
-        ttsAudioCache.set(key, wavUrl);
-        if (activeTtsKey !== key) return;
-        const audio = new Audio(wavUrl);
-        activeAudioEl = audio;
-        audio.onended = () => {
-          activeAudioEl = null;
-          activeTtsKey = null;
-          if (typeof onEnded === 'function') onEnded();
-        };
-        audio.onerror = () => {
-          activeAudioEl = null;
-          activeTtsKey = null;
-          if (typeof onEnded === 'function') onEnded();
-        };
-        await audio.play();
-      } catch (e) {
-        if (activeTtsKey === key) {
-          speakWithBrowserFallback(cleanText, voiceName, onEnded);
-        }
-      } finally {
-        isTtsLoading = false;
-      }
+      // Błyskawiczny odczyt przez wbudowany silnik Web Speech API (bez opóźnień API Gemini)
+      speakWithBrowserFallback(cleanText, voiceName, onEnded);
     }
 
     function toggleAutoSpeak() {
